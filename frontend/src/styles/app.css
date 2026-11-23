@@ -20,7 +20,6 @@ body,
   font-size: var(--font-size);
   font-weight: var(--font-weight-regular);
   line-height: 1.4;
-  -webkit-font-smoothing: antialiased;
 }
 
 /* Thin, trackless scrollbars */
