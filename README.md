@@ -47,6 +47,9 @@ go test -count=1 ./...
 # Build production binary (bin/mygit) or macOS .app bundle (bin/mygit.app)
 wails3 build
 wails3 package
+
+# Build and install mygit.app into /Applications (pass --user for ~/Applications)
+./scripts/install-macos.sh
 ```
 
 ## Project Layout
