@@ -10,7 +10,7 @@ Guidelines for coding agents working in `mygit`.
 
 ## Architecture & Key Paths
 
-- `main.go` — Wails v3 application setup, `MacTitleBarHiddenInset` window config, embedded `frontend/dist` (`//go:embed all:frontend/dist`).
+- `main.go` — Wails v3 application setup, `MacTitleBarHidden` window config, embedded `frontend/dist` (`//go:embed all:frontend/dist`).
 - `gitservice.go` — Wails-bound `GitService` exposing repository config, native folder picker, and read-only Git queries to the frontend.
 - `internal/store/` — Atomic JSON config persistence in `<UserConfigDir>/mygit/config.json` (`Repos`, `ActiveRepo`) + unit tests.
 - `internal/git/` — `git` CLI runner (`runner.go`), porcelain/diff/untracked parsers and inline word-diff calculation (`parser.go`), repo/commit queries (`repo.go`), data models (`types.go`), and unit tests (`parser_test.go`, `repo_test.go`).
