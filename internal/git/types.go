@@ -1,0 +1,96 @@
+package git
+
+// RepoInfo describes the current state of a local Git repository.
+type RepoInfo struct {
+	Path         string `json:"path"`
+	Name         string `json:"name"`
+	Branch       string `json:"branch"`
+	IsDetached   bool   `json:"isDetached"`
+	HasCommits   bool   `json:"hasCommits"`
+	ChangedCount int    `json:"changedCount"`
+}
+
+// ChangedFile represents a single working-tree or staged change (GitHub Desktop unified model).
+type ChangedFile struct {
+	Path      string `json:"path"`
+	OldPath   string `json:"oldPath,omitempty"`
+	Status    string `json:"status"`    // M, A, D, R, C, ?, U
+	Staged    bool   `json:"staged"`
+	Unstaged  bool   `json:"unstaged"`
+	RawStatus string `json:"rawStatus"`
+}
+
+// CommitSummary represents a single commit row in the History list.
+type CommitSummary struct {
+	Hash         string `json:"hash"`
+	ShortHash    string `json:"shortHash"`
+	Subject      string `json:"subject"`
+	Author       string `json:"author"`
+	Email        string `json:"email"`
+	DateISO      string `json:"dateISO"`
+	RelativeDate string `json:"relativeDate"`
+}
+
+// CommitFile represents a file modified inside a specific commit.
+type CommitFile struct {
+	Path      string `json:"path"`
+	OldPath   string `json:"oldPath,omitempty"`
+	Status    string `json:"status"` // M, A, D, R, C, T
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+	IsBinary  bool   `json:"isBinary"`
+}
+
+// CommitDetail holds metadata and changed files for a selected commit.
+type CommitDetail struct {
+	Hash       string       `json:"hash"`
+	ShortHash  string       `json:"shortHash"`
+	Subject    string       `json:"subject"`
+	Body       string       `json:"body"`
+	Author     string       `json:"author"`
+	Email      string       `json:"email"`
+	DateISO    string       `json:"dateISO"`
+	Additions  int          `json:"additions"`
+	Deletions  int          `json:"deletions"`
+	Files      []CommitFile `json:"files"`
+}
+
+// DiffSegment is an inline slice of a diff line, marked whether it changed relative to its paired line.
+type DiffSegment struct {
+	Text    string `json:"text"`
+	Changed bool   `json:"changed"`
+}
+
+// DiffLine represents a single line in a diff hunk.
+type DiffLine struct {
+	Type     string        `json:"type"` // "context", "add", "del"
+	OldLine  int           `json:"oldLine"`
+	NewLine  int           `json:"newLine"`
+	Content  string        `json:"content"`
+	Segments []DiffSegment `json:"segments,omitempty"`
+}
+
+// DiffHunk represents a contiguous @@ ... @@ section in a diff.
+type DiffHunk struct {
+	Header   string     `json:"header"`
+	OldStart int        `json:"oldStart"`
+	OldCount int        `json:"oldCount"`
+	NewStart int        `json:"newStart"`
+	NewCount int        `json:"newCount"`
+	Lines    []DiffLine `json:"lines"`
+}
+
+// DiffResult contains parsed diff hunks or fallback states (binary, too large, empty/mode-only).
+type DiffResult struct {
+	Path       string     `json:"path"`
+	OldPath    string     `json:"oldPath,omitempty"`
+	Status     string     `json:"status"`
+	IsBinary   bool       `json:"isBinary"`
+	IsTooLarge bool       `json:"isTooLarge"`
+	ByteSize   int        `json:"byteSize"`
+	LineCount  int        `json:"lineCount"`
+	Additions  int        `json:"additions"`
+	Deletions  int        `json:"deletions"`
+	Message    string     `json:"message,omitempty"`
+	Hunks      []DiffHunk `json:"hunks"`
+}

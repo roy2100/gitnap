@@ -1,0 +1,240 @@
+import { useEffect, useState } from "react";
+import { Check, ChevronDown, ChevronUp, Copy, GitCommitHorizontal } from "lucide-react";
+import type {
+  CommitDetail,
+  CommitFile,
+  DiffResult,
+} from "../../bindings/mygit/internal/git/models";
+import { DiffView, type DiffViewMode } from "./DiffView";
+import { StatusBadge, splitPath } from "./StatusBadge";
+
+interface CommitDetailPaneProps {
+  detail: CommitDetail | null;
+  detailLoading: boolean;
+  detailError: string;
+  selectedFileKey: string;
+  onSelectFile: (file: CommitFile) => void;
+  diff: DiffResult | null;
+  diffLoading: boolean;
+  diffError: string;
+  viewMode: DiffViewMode;
+  ignoreWhitespace: boolean;
+  onChangeViewMode: (mode: DiffViewMode) => void;
+  onToggleIgnoreWhitespace: () => void;
+  onForceLoad: () => void;
+}
+
+export function commitFileKey(file: CommitFile): string {
+  return `${file.status}:${file.oldPath ?? ""}:${file.path}`;
+}
+
+export function CommitDetailPane({
+  detail,
+  detailLoading,
+  detailError,
+  selectedFileKey,
+  onSelectFile,
+  diff,
+  diffLoading,
+  diffError,
+  viewMode,
+  ignoreWhitespace,
+  onChangeViewMode,
+  onToggleIgnoreWhitespace,
+  onForceLoad,
+}: CommitDetailPaneProps) {
+  const [bodyExpanded, setBodyExpanded] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    setBodyExpanded(false);
+    setCopied(false);
+  }, [detail?.hash]);
+
+  const handleCopyHash = async () => {
+    if (!detail) return;
+    try {
+      await navigator.clipboard.writeText(detail.hash);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard API unavailable; ignore gracefully.
+    }
+  };
+
+  if (detailError) {
+    return (
+      <div className="main-pane">
+        <div className="center-state">
+          <h3 className="center-state-title">Failed to load commit</h3>
+          <p className="center-state-desc">{detailError}</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (detailLoading && !detail) {
+    return (
+      <div className="main-pane">
+        <div className="center-state">
+          <p className="center-state-desc">Loading commit details...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!detail) {
+    return (
+      <div className="main-pane">
+        <div className="center-state">
+          <GitCommitHorizontal size={28} color="var(--text-muted)" />
+          <h3 className="center-state-title">No commit selected</h3>
+          <p className="center-state-desc">
+            Select a commit from History to inspect its changed files and diffs.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const files = detail.files ?? [];
+  const fileCountLabel =
+    files.length === 1 ? "1 changed file" : `${files.length} changed files`;
+
+  const formattedDate = detail.dateISO
+    ? new Date(detail.dateISO).toLocaleString()
+    : "";
+
+  const handleFilesKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (files.length === 0) return;
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const cur = files.findIndex((f) => commitFileKey(f) === selectedFileKey);
+    const delta = e.key === "ArrowDown" ? 1 : -1;
+    const next =
+      cur < 0 ? 0 : Math.max(0, Math.min(files.length - 1, cur + delta));
+    onSelectFile(files[next]);
+  };
+
+  return (
+    <div className="main-pane">
+      <div className="commit-header">
+        <div className="commit-header-top">
+          <h2 className="commit-header-title">
+            {detail.subject || "(no commit message)"}
+          </h2>
+
+          {detail.body && (
+            <button
+              type="button"
+              className="commit-expand-btn"
+              onClick={() => setBodyExpanded((prev) => !prev)}
+            >
+              {bodyExpanded ? (
+                <>
+                  <ChevronUp size={12} /> Hide body
+                </>
+              ) : (
+                <>
+                  <ChevronDown size={12} /> Show body
+                </>
+              )}
+            </button>
+          )}
+        </div>
+
+        {detail.body && bodyExpanded && (
+          <pre className="commit-body">{detail.body}</pre>
+        )}
+
+        <div className="commit-header-meta">
+          <div className="commit-meta-left">
+            <span className="commit-author" title={detail.email}>
+              {detail.author}
+            </span>
+            <button
+              type="button"
+              className="commit-hash-btn"
+              onClick={handleCopyHash}
+              title={`Copy full SHA: ${detail.hash}`}
+            >
+              {copied ? (
+                <Check size={12} color="var(--success-fg)" />
+              ) : (
+                <Copy size={12} />
+              )}
+              <span>{copied ? "Copied" : detail.shortHash}</span>
+            </button>
+            {formattedDate && <span>{formattedDate}</span>}
+          </div>
+
+          <div className="diff-stats">
+            <span className="stat-add">+{detail.additions}</span>
+            <span className="stat-del">-{detail.deletions}</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="history-split">
+        <div className="commit-files-pane">
+          <div className="pane-subheader">
+            <span>{fileCountLabel}</span>
+          </div>
+
+          <div
+            className="commit-files-list"
+            tabIndex={0}
+            onKeyDown={handleFilesKeyDown}
+          >
+            {files.length === 0 ? (
+              <div className="sidebar-empty">No changed files</div>
+            ) : (
+              files.map((file) => {
+                const key = commitFileKey(file);
+                const selected = key === selectedFileKey;
+                const { dir, base } = splitPath(file.path);
+                const title =
+                  file.oldPath && file.oldPath !== file.path
+                    ? `${file.oldPath} → ${file.path}`
+                    : file.path;
+
+                return (
+                  <div
+                    key={key}
+                    className={`file-row${selected ? " selected" : ""}`}
+                    title={title}
+                    onClick={() => onSelectFile(file)}
+                  >
+                    <div className="file-name-wrap">
+                      <span className="file-basename">{base}</span>
+                      {dir && <span className="file-dir">{dir}</span>}
+                    </div>
+                    <span className="file-stat-mini">
+                      {file.isBinary
+                        ? "BIN"
+                        : `+${file.additions} -${file.deletions}`}
+                    </span>
+                    <StatusBadge status={file.status} />
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        <DiffView
+          diff={diff}
+          loading={diffLoading}
+          error={diffError}
+          viewMode={viewMode}
+          ignoreWhitespace={ignoreWhitespace}
+          onChangeViewMode={onChangeViewMode}
+          onToggleIgnoreWhitespace={onToggleIgnoreWhitespace}
+          onForceLoad={onForceLoad}
+          emptyTitle="No file selected"
+          emptyDescription="Select a file from this commit to inspect its diff."
+        />
+      </div>
+    </div>
+  );
+}

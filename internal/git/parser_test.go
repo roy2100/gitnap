@@ -1,0 +1,146 @@
+package git
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestParseStatusPorcelainZ(t *testing.T) {
+	// Mix of modified, staged+unstaged, added, deleted, renamed (to\0from), untracked, CJK/spaces, and ignored.
+	raw := []byte(
+		" M modified.go\x00" +
+			"MM both.go\x00" +
+			"A  added.txt\x00" +
+			"AM added_mod.txt\x00" +
+			" D deleted.go\x00" +
+			"R  new name.go\x00old name.go\x00" +
+			"?? dir/中文 文件.md\x00" +
+			"!! ignored.log\x00",
+	)
+
+	got := ParseStatusPorcelainZ(raw)
+	if len(got) != 7 {
+		t.Fatalf("expected 7 entries, got %d: %+v", len(got), got)
+	}
+
+	cases := []struct {
+		idx      int
+		path     string
+		oldPath  string
+		status   string
+		staged   bool
+		unstaged bool
+	}{
+		{0, "modified.go", "", "M", false, true},
+		{1, "both.go", "", "M", true, true},
+		{2, "added.txt", "", "A", true, false},
+		{3, "added_mod.txt", "", "A", true, true},
+		{4, "deleted.go", "", "D", false, true},
+		{5, "new name.go", "old name.go", "R", true, false},
+		{6, "dir/中文 文件.md", "", "?", false, false},
+	}
+
+	for _, tc := range cases {
+		f := got[tc.idx]
+		if f.Path != tc.path || f.OldPath != tc.oldPath || f.Status != tc.status || f.Staged != tc.staged || f.Unstaged != tc.unstaged {
+			t.Errorf("entry %d mismatch:\n got: %+v\nwant: path=%q oldPath=%q status=%q staged=%v unstaged=%v",
+				tc.idx, f, tc.path, tc.oldPath, tc.status, tc.staged, tc.unstaged)
+		}
+	}
+}
+
+func TestParseUnifiedDiffAndInlineSegments(t *testing.T) {
+	raw := []byte(`diff --git a/main.go b/main.go
+index 1111111..2222222 100644
+--- a/main.go
++++ b/main.go
+@@ -10,4 +10,4 @@ func greet() {
+ 	name := "world"
+-	fmt.Println("hello " + name)
++	fmt.Printf("hi %s!\n", name)
+ 	return
+`)
+
+	res := ParseUnifiedDiff(raw, "main.go", "", "M", false)
+	if res.IsBinary || res.IsTooLarge {
+		t.Fatalf("unexpected flags: %+v", res)
+	}
+	if res.Additions != 1 || res.Deletions != 1 {
+		t.Fatalf("expected +1 -1, got +%d -%d", res.Additions, res.Deletions)
+	}
+	if len(res.Hunks) != 1 || len(res.Hunks[0].Lines) != 4 {
+		t.Fatalf("unexpected hunks: %+v", res.Hunks)
+	}
+
+	delLine := res.Hunks[0].Lines[1]
+	addLine := res.Hunks[0].Lines[2]
+	if delLine.OldLine != 11 || addLine.NewLine != 11 {
+		t.Fatalf("unexpected line numbers: del=%d add=%d", delLine.OldLine, addLine.NewLine)
+	}
+
+	// Verify segment concatenation invariant matches Content verbatim.
+	for _, line := range []DiffLine{delLine, addLine} {
+		if len(line.Segments) == 0 {
+			t.Fatalf("expected inline segments on line %q", line.Content)
+		}
+		var joined strings.Builder
+		hasChanged := false
+		for _, seg := range line.Segments {
+			joined.WriteString(seg.Text)
+			if seg.Changed {
+				hasChanged = true
+			}
+		}
+		if joined.String() != line.Content {
+			t.Fatalf("segment concatenation %q != content %q", joined.String(), line.Content)
+		}
+		if !hasChanged {
+			t.Fatalf("expected at least one changed segment in %+v", line.Segments)
+		}
+	}
+}
+
+func TestParseUnifiedDiffBinaryAndSizeGuard(t *testing.T) {
+	binDiff := []byte("diff --git a/logo.png b/logo.png\nBinary files a/logo.png and b/logo.png differ\n")
+	res := ParseUnifiedDiff(binDiff, "logo.png", "", "M", false)
+	if !res.IsBinary || len(res.Hunks) != 0 {
+		t.Fatalf("expected binary diff result, got %+v", res)
+	}
+
+	// Build oversized diff (> MaxDiffLines).
+	var b strings.Builder
+	b.WriteString("diff --git a/big.txt b/big.txt\n--- a/big.txt\n+++ b/big.txt\n@@ -1,1 +1,10005 @@\n")
+	for i := 0; i < 10005; i++ {
+		b.WriteString("+line\n")
+	}
+	bigRaw := []byte(b.String())
+
+	blocked := ParseUnifiedDiff(bigRaw, "big.txt", "", "M", false)
+	if !blocked.IsTooLarge || len(blocked.Hunks) != 0 {
+		t.Fatalf("expected IsTooLarge=true when forceLoad=false, got %+v", blocked)
+	}
+
+	forced := ParseUnifiedDiff(bigRaw, "big.txt", "", "M", true)
+	if forced.IsTooLarge || len(forced.Hunks) != 1 || forced.Additions != 10005 {
+		t.Fatalf("expected parsed diff when forceLoad=true, got isTooLarge=%v hunks=%d additions=%d",
+			forced.IsTooLarge, len(forced.Hunks), forced.Additions)
+	}
+}
+
+func TestComputeLineSegmentsUTF8Invariant(t *testing.T) {
+	oldStr := `const msg = "你好，世界 v1";`
+	newStr := `const msg = "你好，Git v2";`
+	oldSegs, newSegs := computeLineSegments(oldStr, newStr)
+
+	join := func(segs []DiffSegment) string {
+		var sb strings.Builder
+		for _, s := range segs {
+			sb.WriteString(s.Text)
+		}
+		return sb.String()
+	}
+
+	if join(oldSegs) != oldStr || join(newSegs) != newStr {
+		t.Fatalf("UTF-8 segment invariant failed: %q / %q", join(oldSegs), join(newSegs))
+	}
+}

@@ -1,0 +1,53 @@
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+
+  /* Dark titlebar (GitHub Desktop style) */
+  --topbar-bg: #24292f;
+  --topbar-hover: #32383f;
+  --topbar-active: #3b434b;
+  --topbar-border: #3a4149;
+  --topbar-text: #f0f6fc;
+  --topbar-muted: #9198a1;
+
+  /* Light workspace */
+  --bg-primary: #ffffff;
+  --bg-secondary: #f6f8fa;
+  --bg-tertiary: #eaeef2;
+  --bg-selected: #dbe7f6;
+  --bg-selected-muted: #eaeef2;
+  --bg-hover: #f3f4f6;
+
+  --border-primary: #d0d7de;
+  --border-subtle: #e5e9f0;
+
+  --text-primary: #1f2328;
+  --text-secondary: #59636e;
+  --text-muted: #6e7781;
+
+  --accent: #0969da;
+  --accent-hover: #0860ca;
+  --accent-subtle: #ddf4ff;
+
+  --success-fg: #1a7f37;
+  --danger-fg: #cf222e;
+  --warning-fg: #9a6700;
+
+  /* Diff palette */
+  --diff-add-bg: #e6ffec;
+  --diff-add-gutter: #ccffd8;
+  --diff-add-inline: #abf2bc;
+
+  --diff-del-bg: #ffebe9;
+  --diff-del-gutter: #ffd7d5;
+  --diff-del-inline: #ffcecb;
+
+  --diff-hunk-bg: #ddf4ff;
+  --diff-hunk-gutter: #cce7ff;
+  --diff-hunk-fg: #57606a;
+
+  --diff-empty-bg: #f6f8fa;
+
+  --shadow-popover: 0 8px 24px rgba(31, 35, 40, 0.14), 0 0 0 1px rgba(31, 35, 40, 0.08);
+  --shadow-modal: 0 16px 48px rgba(31, 35, 40, 0.24), 0 0 0 1px rgba(31, 35, 40, 0.1);
+}

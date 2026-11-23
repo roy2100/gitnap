@@ -1,0 +1,99 @@
+package main
+
+import (
+	"fmt"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"mygit/internal/git"
+	"mygit/internal/store"
+)
+
+// GitService exposes repository management and read-only Git queries to the frontend.
+type GitService struct {
+	store *store.Store
+}
+
+// NewGitService creates a GitService backed by the given repository store.
+func NewGitService(s *store.Store) *GitService {
+	return &GitService{store: s}
+}
+
+func (s *GitService) ListRepos() (store.Config, error) {
+	return s.store.Load()
+}
+
+func (s *GitService) AddRepo(path string) (git.RepoInfo, error) {
+	root, err := git.ValidateRepo(path)
+	if err != nil {
+		return git.RepoInfo{}, err
+	}
+	info, err := git.GetRepoInfo(root)
+	if err != nil {
+		return git.RepoInfo{}, err
+	}
+	if _, err := s.store.AddRepo(info.Path, info.Name); err != nil {
+		return git.RepoInfo{}, err
+	}
+	return info, nil
+}
+
+func (s *GitService) RemoveRepo(path string) (store.Config, error) {
+	return s.store.RemoveRepo(path)
+}
+
+func (s *GitService) SetActiveRepo(path string) (git.RepoInfo, error) {
+	if _, err := s.store.SetActiveRepo(path); err != nil {
+		return git.RepoInfo{}, err
+	}
+	return git.GetRepoInfo(path)
+}
+
+func (s *GitService) PickRepositoryFolder() (string, error) {
+	app := application.Get()
+	if app == nil {
+		return "", fmt.Errorf("application is not initialized")
+	}
+
+	dlg := app.Dialog.OpenFile().
+		CanChooseDirectories(true).
+		CanChooseFiles(false).
+		CanCreateDirectories(false).
+		ShowHiddenFiles(false).
+		SetTitle("Select Local Git Repository").
+		SetButtonText("Select")
+
+	if win := app.Window.Current(); win != nil {
+		dlg.AttachToWindow(win)
+	}
+
+	selected, err := dlg.PromptForSingleSelection()
+	if err != nil {
+		return "", err
+	}
+	return selected, nil
+}
+
+func (s *GitService) GetRepoInfo(path string) (git.RepoInfo, error) {
+	return git.GetRepoInfo(path)
+}
+
+func (s *GitService) GetWorkingChanges(path string) ([]git.ChangedFile, error) {
+	return git.GetWorkingChanges(path)
+}
+
+func (s *GitService) GetWorkingFileDiff(path, filePath, oldPath, status string, ignoreWhitespace, forceLoad bool) (git.DiffResult, error) {
+	return git.GetWorkingFileDiff(path, filePath, oldPath, status, ignoreWhitespace, forceLoad)
+}
+
+func (s *GitService) GetCommits(path string, skip, limit int, query string) ([]git.CommitSummary, error) {
+	return git.GetCommits(path, skip, limit, query)
+}
+
+func (s *GitService) GetCommitDetail(path, hash string) (git.CommitDetail, error) {
+	return git.GetCommitDetail(path, hash)
+}
+
+func (s *GitService) GetCommitFileDiff(path, hash, filePath, oldPath string, ignoreWhitespace, forceLoad bool) (git.DiffResult, error) {
+	return git.GetCommitFileDiff(path, hash, filePath, oldPath, ignoreWhitespace, forceLoad)
+}
