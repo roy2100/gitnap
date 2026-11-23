@@ -17,6 +17,22 @@ import { Sidebar, changeFileKey, type SidebarTab } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 
 const COMMIT_PAGE_SIZE = 100;
+const DEFAULT_SIDEBAR_WIDTH = 280;
+const DEFAULT_FILES_PANE_WIDTH = 260;
+
+function readSavedWidth(key: string, fallback: number, min: number, max: number): number {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    const n = Number(raw);
+    if (Number.isFinite(n)) {
+      return Math.max(min, Math.min(max, n));
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+  return fallback;
+}
 
 function formatError(err: unknown): string {
   if (err instanceof Error) return err.message;
@@ -58,6 +74,63 @@ export function App() {
   const [diff, setDiff] = useState<DiffResult | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState("");
+
+  // Resizable pane widths
+  const [sidebarWidth, setSidebarWidth] = useState(() =>
+    readSavedWidth("mygit.sidebarWidth", DEFAULT_SIDEBAR_WIDTH, 200, 480)
+  );
+  const [filesPaneWidth, setFilesPaneWidth] = useState(() =>
+    readSavedWidth("mygit.filesPaneWidth", DEFAULT_FILES_PANE_WIDTH, 180, 520)
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("mygit.sidebarWidth", String(sidebarWidth));
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [sidebarWidth]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("mygit.filesPaneWidth", String(filesPaneWidth));
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [filesPaneWidth]);
+
+  const startResize = useCallback(
+    (
+      e: React.MouseEvent,
+      initialWidth: number,
+      min: number,
+      max: number,
+      setter: (w: number) => void
+    ) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const prevCursor = document.body.style.cursor;
+      const prevSelect = document.body.style.userSelect;
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+
+      const onMouseMove = (ev: MouseEvent) => {
+        const next = Math.max(min, Math.min(max, initialWidth + (ev.clientX - startX)));
+        setter(next);
+      };
+
+      const onMouseUp = () => {
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevSelect;
+        window.removeEventListener("mousemove", onMouseMove);
+        window.removeEventListener("mouseup", onMouseUp);
+      };
+
+      window.addEventListener("mousemove", onMouseMove);
+      window.addEventListener("mouseup", onMouseUp);
+    },
+    []
+  );
 
   // Monotonic sequence counters to guard against stale async responses.
   const repoSeqRef = useRef(0);
@@ -514,6 +587,7 @@ export function App() {
         repoInfo={repoInfo}
         isRefreshing={isRefreshing}
         lastRefreshedAt={lastRefreshedAt}
+        sidebarWidth={sidebarWidth}
         onSelectRepo={handleSelectRepo}
         onRemoveRepo={handleRemoveRepo}
         onOpenAddRepo={() => setAddModalOpen(true)}
@@ -553,6 +627,7 @@ export function App() {
       ) : (
         <main className="workspace">
           <Sidebar
+            width={sidebarWidth}
             activeTab={activeTab}
             onTabChange={(tab) => {
               setForceLoadDiff(false);
@@ -578,6 +653,18 @@ export function App() {
             loadingMoreCommits={loadingMoreCommits}
             onLoadMoreCommits={handleLoadMoreCommits}
             hasCommits={repoInfo?.hasCommits ?? true}
+          />
+
+          <div
+            className="resize-handle"
+            role="separator"
+            aria-orientation="vertical"
+            title="Drag to resize (double-click to reset)"
+            onMouseDown={(e) => {
+              const maxSidebar = Math.max(240, Math.min(480, window.innerWidth - 460));
+              startResize(e, sidebarWidth, 200, maxSidebar, setSidebarWidth);
+            }}
+            onDoubleClick={() => setSidebarWidth(DEFAULT_SIDEBAR_WIDTH)}
           />
 
           {activeTab === "changes" ? (
@@ -608,6 +695,12 @@ export function App() {
               detail={commitDetail}
               detailLoading={detailLoading}
               detailError={detailError}
+              filesPaneWidth={filesPaneWidth}
+              onStartResizeFilesPane={(e) => {
+                const maxFiles = Math.max(220, Math.min(520, window.innerWidth - sidebarWidth - 260));
+                startResize(e, filesPaneWidth, 180, maxFiles, setFilesPaneWidth);
+              }}
+              onResetFilesPaneWidth={() => setFilesPaneWidth(DEFAULT_FILES_PANE_WIDTH)}
               selectedFileKey={
                 selectedCommitFile ? commitFileKey(selectedCommitFile) : ""
               }

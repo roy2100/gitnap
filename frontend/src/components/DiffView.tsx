@@ -10,6 +10,7 @@ import {
   type HighlightedHunk,
   type RenderedSpan,
 } from "../lib/highlighter";
+import { splitPath } from "./StatusBadge";
 
 export type DiffViewMode = "unified" | "split";
 
@@ -191,11 +192,23 @@ export function DiffView({
       : diff.path
     : "";
 
+  const pathParts = diff ? splitPath(diff.path) : null;
+
   return (
     <div className="diff-pane">
       <div className="diff-header">
         <div className="diff-filepath" title={pathDisplay}>
-          {pathDisplay || "Diff"}
+          {diff && pathParts ? (
+            <>
+              {diff.oldPath && diff.oldPath !== diff.path && (
+                <span className="file-dir">{diff.oldPath} → </span>
+              )}
+              {pathParts.dir && <span className="file-dir">{pathParts.dir}</span>}
+              <span className="file-basename">{pathParts.base}</span>
+            </>
+          ) : (
+            "Diff"
+          )}
         </div>
 
         <div className="diff-header-actions" ref={settingsRef}>
@@ -352,7 +365,8 @@ function FragmentHunkUnified({
         <td className="gutter-hunk" colSpan={2}>
           ⋯
         </td>
-        <td colSpan={2}>{hunk.header}</td>
+        <td className="diff-hunk-marker" />
+        <td className="diff-hunk-code">{hunk.header}</td>
       </tr>
       {lines.map((line, idx) => {
         const spans: RenderedSpan[] =
@@ -399,7 +413,10 @@ function FragmentHunkSplit({
     <>
       <tr className="diff-hunk-row">
         <td className="gutter-hunk">⋯</td>
-        <td colSpan={5}>{hunk.header}</td>
+        <td className="diff-hunk-marker" />
+        <td colSpan={4} className="diff-hunk-code">
+          {hunk.header}
+        </td>
       </tr>
       {rows.map((row, idx) => {
         const left = row.left;

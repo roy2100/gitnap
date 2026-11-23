@@ -12,6 +12,9 @@ interface CommitDetailPaneProps {
   detail: CommitDetail | null;
   detailLoading: boolean;
   detailError: string;
+  filesPaneWidth: number;
+  onStartResizeFilesPane: (e: React.MouseEvent) => void;
+  onResetFilesPaneWidth: () => void;
   selectedFileKey: string;
   onSelectFile: (file: CommitFile) => void;
   diff: DiffResult | null;
@@ -32,6 +35,9 @@ export function CommitDetailPane({
   detail,
   detailLoading,
   detailError,
+  filesPaneWidth,
+  onStartResizeFilesPane,
+  onResetFilesPaneWidth,
   selectedFileKey,
   onSelectFile,
   diff,
@@ -176,8 +182,8 @@ export function CommitDetailPane({
       </div>
 
       <div className="history-split">
-        <div className="commit-files-pane">
-          <div className="pane-subheader">
+        <div className="commit-files-pane" style={{ width: filesPaneWidth }}>
+          <div className="pane-subheader pane-subheader-centered">
             <span>{fileCountLabel}</span>
           </div>
 
@@ -193,27 +199,25 @@ export function CommitDetailPane({
                 const key = commitFileKey(file);
                 const selected = key === selectedFileKey;
                 const { dir, base } = splitPath(file.path);
+                const statLabel = file.isBinary
+                  ? "binary"
+                  : `+${file.additions} -${file.deletions}`;
                 const title =
                   file.oldPath && file.oldPath !== file.path
-                    ? `${file.oldPath} → ${file.path}`
-                    : file.path;
+                    ? `${file.oldPath} → ${file.path} (${statLabel})`
+                    : `${file.path} (${statLabel})`;
 
                 return (
                   <div
                     key={key}
-                    className={`file-row${selected ? " selected" : ""}`}
+                    className={`file-row file-row-selectable${selected ? " selected" : ""}`}
                     title={title}
                     onClick={() => onSelectFile(file)}
                   >
-                    <div className="file-name-wrap">
-                      <span className="file-basename">{base}</span>
+                    <div className="file-path-full">
                       {dir && <span className="file-dir">{dir}</span>}
+                      <span className="file-basename">{base}</span>
                     </div>
-                    <span className="file-stat-mini">
-                      {file.isBinary
-                        ? "BIN"
-                        : `+${file.additions} -${file.deletions}`}
-                    </span>
                     <StatusBadge status={file.status} />
                   </div>
                 );
@@ -221,6 +225,15 @@ export function CommitDetailPane({
             )}
           </div>
         </div>
+
+        <div
+          className="resize-handle"
+          role="separator"
+          aria-orientation="vertical"
+          title="Drag to resize (double-click to reset)"
+          onMouseDown={onStartResizeFilesPane}
+          onDoubleClick={onResetFilesPaneWidth}
+        />
 
         <DiffView
           diff={diff}

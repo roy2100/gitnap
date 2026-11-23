@@ -10,6 +10,7 @@ import { StatusBadge, splitPath } from "./StatusBadge";
 export type SidebarTab = "changes" | "history";
 
 interface SidebarProps {
+  width: number;
   activeTab: SidebarTab;
   onTabChange: (tab: SidebarTab) => void;
   changes: ChangedFile[];
@@ -33,6 +34,7 @@ export function changeFileKey(file: ChangedFile): string {
 }
 
 export function Sidebar({
+  width,
   activeTab,
   onTabChange,
   changes,
@@ -118,7 +120,7 @@ export function Sidebar({
   };
 
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" style={{ width }}>
       <div className="sidebar-tabs" role="tablist">
         <button
           type="button"
@@ -193,13 +195,13 @@ export function Sidebar({
                 return (
                   <div
                     key={key}
-                    className={`file-row${selected ? " selected" : ""}`}
+                    className={`file-row file-row-selectable${selected ? " selected" : ""}`}
                     title={title}
                     onClick={() => onSelectChange(file)}
                   >
-                    <div className="file-name-wrap">
-                      <span className="file-basename">{base}</span>
+                    <div className="file-path-full">
                       {dir && <span className="file-dir">{dir}</span>}
+                      <span className="file-basename">{base}</span>
                     </div>
                     {file.staged && (
                       <span
