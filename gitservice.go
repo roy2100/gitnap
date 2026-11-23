@@ -78,6 +78,14 @@ func (s *GitService) GetRepoInfo(path string) (git.RepoInfo, error) {
 	return git.GetRepoInfo(path)
 }
 
+func (s *GitService) ListBranches(path string) (git.BranchList, error) {
+	return git.ListBranches(path)
+}
+
+func (s *GitService) SwitchBranch(path, branch string) (git.RepoInfo, error) {
+	return git.SwitchBranch(path, branch)
+}
+
 func (s *GitService) GetWorkingChanges(path string) ([]git.ChangedFile, error) {
 	return git.GetWorkingChanges(path)
 }

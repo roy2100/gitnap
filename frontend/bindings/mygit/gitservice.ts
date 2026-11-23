@@ -45,6 +45,10 @@ export function GetWorkingFileDiff(path: string, filePath: string, oldPath: stri
     return $Call.ByID(2157448159, path, filePath, oldPath, status, ignoreWhitespace, forceLoad);
 }
 
+export function ListBranches(path: string): $CancellablePromise<git$0.BranchList> {
+    return $Call.ByID(196198533, path);
+}
+
 export function ListRepos(): $CancellablePromise<store$0.Config> {
     return $Call.ByID(1467487550);
 }
@@ -59,4 +63,8 @@ export function RemoveRepo(path: string): $CancellablePromise<store$0.Config> {
 
 export function SetActiveRepo(path: string): $CancellablePromise<git$0.RepoInfo> {
     return $Call.ByID(2736749093, path);
+}
+
+export function SwitchBranch(path: string, branch: string): $CancellablePromise<git$0.RepoInfo> {
+    return $Call.ByID(3683556681, path, branch);
 }

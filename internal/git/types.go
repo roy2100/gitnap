@@ -10,6 +10,19 @@ type RepoInfo struct {
 	ChangedCount int    `json:"changedCount"`
 }
 
+// BranchInfo describes a single local branch.
+type BranchInfo struct {
+	Name      string `json:"name"`
+	IsCurrent bool   `json:"isCurrent"`
+}
+
+// BranchList is the branch switcher payload: local branches plus context.
+type BranchList struct {
+	Branches      []BranchInfo `json:"branches"`
+	Current       string       `json:"current"`
+	DefaultBranch string       `json:"defaultBranch"`
+}
+
 // ChangedFile represents a single working-tree or staged change (GitHub Desktop unified model).
 type ChangedFile struct {
 	Path      string `json:"path"`

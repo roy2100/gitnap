@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { FolderGit2, Plus } from "lucide-react";
 import { GitService } from "../bindings/mygit";
 import type {
+  BranchList,
   ChangedFile,
   CommitDetail,
   CommitFile,
@@ -43,6 +44,7 @@ export function App() {
   const [repos, setRepos] = useState<RepoEntry[]>([]);
   const [activeRepoPath, setActiveRepoPath] = useState("");
   const [repoInfo, setRepoInfo] = useState<RepoInfo | null>(null);
+  const [branchList, setBranchList] = useState<BranchList | null>(null);
   const [appError, setAppError] = useState("");
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
@@ -309,6 +311,7 @@ export function App() {
       const seq = ++repoSeqRef.current;
       if (!repoPath) {
         setRepoInfo(null);
+        setBranchList(null);
         setChanges([]);
         setSelectedChange(null);
         setCommits([]);
@@ -322,15 +325,17 @@ export function App() {
       setIsRefreshing(true);
       setAppError("");
       try {
-        const [info, workingChanges, nextHash] = await Promise.all([
+        const [info, workingChanges, branches, nextHash] = await Promise.all([
           GitService.GetRepoInfo(repoPath),
           GitService.GetWorkingChanges(repoPath),
+          GitService.ListBranches(repoPath),
           loadCommitsList(repoPath, query, preserveSelection),
         ]);
         if (seq !== repoSeqRef.current) return null;
 
         const safeChanges = workingChanges ?? [];
         setRepoInfo(info);
+        setBranchList(branches ?? null);
         setChanges(safeChanges);
         setLastRefreshedAt(new Date());
         lastRefreshMsRef.current = Date.now();
@@ -488,6 +493,21 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleRefresh]);
 
+  const handleSwitchBranch = useCallback(
+    async (branch: string) => {
+      if (!activeRepoPath) return;
+      setAppError("");
+      try {
+        const info = await GitService.SwitchBranch(activeRepoPath, branch);
+        setRepoInfo(info);
+        await loadRepositoryData(activeRepoPath, debouncedCommitFilter, false);
+      } catch (err) {
+        setAppError(formatError(err));
+      }
+    },
+    [activeRepoPath, debouncedCommitFilter, loadRepositoryData]
+  );
+
   const handleSelectRepo = async (repoPath: string) => {
     if (repoPath === activeRepoPath) return;
     setAppError("");
@@ -533,6 +553,7 @@ export function App() {
         setActiveRepoPath(nextActive);
         if (!nextActive) {
           setRepoInfo(null);
+          setBranchList(null);
           setChanges([]);
           setCommits([]);
           setSelectedChange(null);
@@ -585,6 +606,7 @@ export function App() {
         repos={repos}
         activeRepoPath={activeRepoPath}
         repoInfo={repoInfo}
+        branchList={branchList}
         isRefreshing={isRefreshing}
         lastRefreshedAt={lastRefreshedAt}
         sidebarWidth={sidebarWidth}
@@ -592,6 +614,7 @@ export function App() {
         onRemoveRepo={handleRemoveRepo}
         onOpenAddRepo={() => setAddModalOpen(true)}
         onRefresh={handleRefresh}
+        onSwitchBranch={handleSwitchBranch}
       />
 
       {appError && (
