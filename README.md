@@ -1,59 +1,69 @@
-# Welcome to Your New Wails3 Project!
+# mygit
 
-Congratulations on generating your Wails3 application! This README will guide you through the next steps to get your project up and running.
+A minimal, read-only local Git GUI for macOS inspired by GitHub Desktop — built with **Wails v3** (Go + `git` CLI) and **React + TypeScript**.
 
-## Getting Started
+Designed for quickly inspecting local working tree + staging area diffs (`Changes`) and browsing commit history (`History`) without the weight of a full Git client.
 
-1. Navigate to your project directory in the terminal.
+## Features
 
-2. To run your application in development mode, use the following command:
+- **Multi-repository switcher**: Add local Git repositories via native macOS folder picker (`Choose...`) or path input, persisted in `<UserConfigDir>/mygit/config.json`.
+- **Unified `Changes` view**: Combines working tree and staging area changes relative to `HEAD` (matching GitHub Desktop), with file status badges (`M`, `A`, `D`, `R`, `C`, `?`, `U`), a staged indicator dot, and live filename filtering.
+- **Virtualized `History` view**: Smoothly scrolls large commit histories with `@tanstack/react-virtual`, incremental pagination, commit message search, expandable commit body, copyable full SHA, and `+X -Y` file stats.
+- **Rich Diff Viewer**:
+  - **Unified** and **Split** side-by-side diff modes.
+  - **Syntax highlighting** via Shiki (`github-light`, lazy-loaded per language, zero WASM).
+  - **Word-level inline diff highlights** computed in Go.
+  - **Hide whitespace changes** toggle (`-w`) via the diff header settings menu.
+  - Explicit fallback states for binary files, empty/mode-only diffs, and oversized diffs (`> 2 MiB` or `> 10,000` lines, with `Load anyway`).
+- **Ergonomic desktop shortcuts**: `Cmd+R` / focus auto-refresh, `↑`/`↓` list navigation, and `Escape` to dismiss popovers/modals.
+- **Strictly read-only**: Never mutates `.git/index`, branches, commits, or working tree files (`GIT_OPTIONAL_LOCKS=0`).
 
-   ```
-   wails3 dev
-   ```
+## Prerequisites
 
-   This will start your application and enable hot-reloading for both frontend and backend changes.
+- macOS (with Xcode Command Line Tools for cgo)
+- Go `1.26+`
+- Node.js + `pnpm`
+- `git` CLI
+- Wails v3 CLI (`v3.1.0`):
+  ```bash
+  go install github.com/wailsapp/wails/v3/cmd/wails3@latest
+  ```
 
-3. To build your application for production, use:
+## Development & Build
 
-   ```
-   wails3 build
-   ```
+Ensure `$(go env GOPATH)/bin` is in your `PATH`.
 
-   This will create a production-ready executable in the `build` directory.
+```bash
+# Install frontend dependencies
+cd frontend && pnpm install && cd ..
 
-## Exploring Wails3 Features
+# Run in development mode (hot-reload)
+wails3 dev
 
-Now that you have your project set up, it's time to explore the features that Wails3 offers:
+# Typecheck & build frontend + run Go unit tests
+cd frontend && pnpm exec tsc --noEmit && pnpm build && cd ..
+go test -count=1 ./...
 
-1. **Check out the examples**: The best way to learn is by example. Visit the `examples` directory in the `v3/examples` directory to see various sample applications.
+# Build production binary (bin/mygit) or macOS .app bundle (bin/mygit.app)
+wails3 build
+wails3 package
+```
 
-2. **Run an example**: To run any of the examples, navigate to the example's directory and use:
+## Project Layout
 
-   ```
-   go run .
-   ```
-
-   Note: Some examples may be under development during the alpha phase.
-
-3. **Explore the documentation**: Visit the [Wails3 documentation](https://v3.wails.io/) for in-depth guides and API references.
-
-4. **Join the community**: Have questions or want to share your progress? Join the [Wails Discord](https://discord.gg/JDdSxwjhGf) or visit the [Wails discussions on GitHub](https://github.com/wailsapp/wails/discussions).
-
-## Project Structure
-
-Take a moment to familiarize yourself with your project structure:
-
-- `frontend/`: Contains your frontend code (HTML, CSS, JavaScript/TypeScript)
-- `main.go`: The entry point of your Go backend
-- `app.go`: Define your application structure and methods here
-- `wails.json`: Configuration file for your Wails project
-
-## Next Steps
-
-1. Modify the frontend in the `frontend/` directory to create your desired UI.
-2. Add backend functionality in `main.go`.
-3. Use `wails3 dev` to see your changes in real-time.
-4. When ready, build your application with `wails3 build`.
-
-Happy coding with Wails3! If you encounter any issues or have questions, don't hesitate to consult the documentation or reach out to the Wails community.
+```text
+.
+├── main.go                 # Wails v3 app & macOS inset titlebar window
+├── gitservice.go           # Wails service bindings for frontend RPC
+├── internal/
+│   ├── git/                # git CLI runner, status/diff/commit parsers & tests
+│   └── store/              # Atomic JSON repository list persistence & tests
+├── frontend/
+│   ├── bindings/           # Auto-generated Wails v3 TypeScript bindings
+│   └── src/
+│       ├── App.tsx         # Main application state & refresh coordination
+│       ├── components/     # TopBar, Sidebar, DiffView, CommitDetailPane, AddRepoModal
+│       ├── lib/            # Shiki highlighter & span merger
+│       └── styles/         # Design tokens & GitHub Desktop-inspired light theme
+└── docs/                   # Implementation plans
+```
