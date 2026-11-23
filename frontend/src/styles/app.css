@@ -361,6 +361,7 @@ input {
   flex-direction: column;
   min-height: 0;
   user-select: none;
+  cursor: default;
 }
 
 .sidebar-tabs {
@@ -378,7 +379,7 @@ input {
   color: var(--text-secondary);
   font-size: var(--font-size);
   font-weight: var(--font-weight-regular);
-  cursor: pointer;
+  cursor: default;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -492,7 +493,7 @@ input {
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
-  cursor: pointer;
+  cursor: default;
   border-bottom: 1px solid var(--border-subtle);
   min-height: 30px;
 }
@@ -606,7 +607,7 @@ input {
   width: 100%;
   padding: 7px 12px;
   border-bottom: 1px solid var(--border-subtle);
-  cursor: pointer;
+  cursor: default;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -787,6 +788,7 @@ input {
   flex-direction: column;
   min-height: 0;
   user-select: none;
+  cursor: default;
 }
 
 .pane-subheader {
@@ -825,6 +827,7 @@ input {
   display: flex;
   flex-direction: column;
   background: var(--bg-primary);
+  cursor: default;
 }
 
 .diff-header {
@@ -1033,6 +1036,8 @@ input {
   white-space: pre;
   overflow-wrap: normal;
   color: var(--text-primary);
+  cursor: text;
+  user-select: text;
 }
 
 .diff-line-add td.diff-code,
