@@ -328,10 +328,10 @@ export function DiffView({
         <div className="diff-scroll">
           <table className="diff-table diff-table-split">
             <colgroup>
-              <col style={{ width: "46px" }} />
+              <col style={{ width: "44px" }} />
               <col style={{ width: "20px" }} />
               <col style={{ width: "50%" }} />
-              <col style={{ width: "46px" }} />
+              <col style={{ width: "44px" }} />
               <col style={{ width: "20px" }} />
               <col style={{ width: "50%" }} />
             </colgroup>

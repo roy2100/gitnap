@@ -67,7 +67,7 @@ export function Sidebar({
   const rowVirtualizer = useVirtualizer({
     count: commits.length,
     getScrollElement: () => historyScrollRef.current,
-    estimateSize: () => 56,
+    estimateSize: () => 52,
     overscan: 10,
   });
 
