@@ -74,3 +74,7 @@ Significantly reduce cold-start latency from process launch to interactive first
 - `go test -count=1 ./...`: passed (`mygit`, `mygit/internal/git`, `mygit/internal/store`).
 - `wails3 build`: passed, produced `bin/mygit` (`13,623,522` bytes).
 
+### Follow-up UX / Warm-Start Enhancements
+- **Static HTML Boot Skeleton (`frontend/index.html`)**: Inline `.boot-shell` titlebar/topbar/sidebar placeholder rendered immediately inside `#root` before JS bundle evaluation, replaced seamlessly on React mount.
+- **macOS Hide-on-Close & Warm Reopen (`main.go`)**: Closing the window flushes window size and hides the window (`e.Cancel()` + `win.Hide()`) instead of terminating; `Cmd+Q` / Quit sets `windowLifecycle.beginQuit()` via `ShouldQuit` / `ApplicationWillTerminate` to exit cleanly, and `ApplicationShouldHandleReopen` restores, shows, and focuses the warm window immediately.
+

@@ -4,6 +4,7 @@ import (
 	"embed"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -99,6 +100,18 @@ func (t *windowSizeTracker) Flush() {
 	t.mu.Unlock()
 }
 
+type windowLifecycle struct {
+	quitting atomic.Bool
+}
+
+func (l *windowLifecycle) beginQuit() {
+	l.quitting.Store(true)
+}
+
+func (l *windowLifecycle) shouldHideOnClose() bool {
+	return !l.quitting.Load()
+}
+
 func main() {
 	repoStore, err := store.NewDefaultStore()
 	if err != nil {
@@ -116,6 +129,7 @@ func main() {
 		return err
 	})
 
+	lifecycle := &windowLifecycle{}
 	gitService := NewGitService(repoStore)
 	gitService.prewarmStartup(cfg)
 
@@ -128,11 +142,15 @@ func main() {
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
 		},
+		ShouldQuit: func() bool {
+			lifecycle.beginQuit()
+			return true
+		},
 		OnShutdown: func() {
 			sizeTracker.Flush()
 		},
 		Mac: application.MacOptions{
-			ApplicationShouldTerminateAfterLastWindowClosed: true,
+			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
 	})
 
@@ -157,6 +175,19 @@ func main() {
 		URL:              "/",
 	})
 
+	app.Event.OnApplicationEvent(events.Mac.ApplicationWillTerminate, func(_ *application.ApplicationEvent) {
+		lifecycle.beginQuit()
+		sizeTracker.Flush()
+	})
+
+	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(_ *application.ApplicationEvent) {
+		if win.IsMinimised() {
+			win.Restore()
+		}
+		win.Show()
+		win.Focus()
+	})
+
 	win.OnWindowEvent(events.Common.WindowDidResize, func(_ *application.WindowEvent) {
 		if win.IsFullscreen() || win.IsMinimised() {
 			return
@@ -167,8 +198,12 @@ func main() {
 		}
 	})
 
-	win.RegisterHook(events.Common.WindowClosing, func(_ *application.WindowEvent) {
+	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		sizeTracker.Flush()
+		if lifecycle.shouldHideOnClose() {
+			win.Hide()
+			e.Cancel()
+		}
 	})
 
 	if err := app.Run(); err != nil {

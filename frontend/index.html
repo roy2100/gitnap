@@ -4,9 +4,59 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Mygit</title>
+    <style>
+      html, body, #root {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #ffffff;
+      }
+      .boot-shell {
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+        height: 100%;
+      }
+      .boot-titlebar {
+        height: 28px;
+        min-height: 28px;
+        background: #2f363d;
+        border-bottom: 1px solid #1b1f24;
+        --wails-draggable: drag;
+      }
+      .boot-topbar {
+        height: 48px;
+        min-height: 48px;
+        background: #24292f;
+        border-bottom: 1px solid #1b1f24;
+        --wails-draggable: drag;
+      }
+      .boot-workspace {
+        flex: 1;
+        display: flex;
+        min-height: 0;
+        background: #ffffff;
+      }
+      .boot-sidebar {
+        width: 280px;
+        flex-shrink: 0;
+        background: #f6f8fa;
+        border-right: 1px solid #d0d7de;
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="boot-shell" aria-hidden="true">
+        <div class="boot-titlebar"></div>
+        <div class="boot-topbar"></div>
+        <div class="boot-workspace">
+          <div class="boot-sidebar"></div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

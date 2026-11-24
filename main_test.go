@@ -154,3 +154,15 @@ func TestWindowSizeTracker(t *testing.T) {
 		}
 	})
 }
+
+func TestWindowLifecycleHideVsQuit(t *testing.T) {
+	lifecycle := &windowLifecycle{}
+	if !lifecycle.shouldHideOnClose() {
+		t.Fatal("expected closing window before quit to hide instead of terminating")
+	}
+
+	lifecycle.beginQuit()
+	if lifecycle.shouldHideOnClose() {
+		t.Fatal("expected closing window after beginQuit to allow termination")
+	}
+}
