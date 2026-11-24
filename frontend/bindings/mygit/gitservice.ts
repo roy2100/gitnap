@@ -89,6 +89,10 @@ export function SetActiveRepo(path: string): $CancellablePromise<git$0.RepoInfo>
     return $Call.ByID(2736749093, path);
 }
 
+export function SetDiffPreferences(viewMode: string, ignoreWhitespace: boolean): $CancellablePromise<void> {
+    return $Call.ByID(2988780490, viewMode, ignoreWhitespace);
+}
+
 export function SwitchBranch(path: string, branch: string): $CancellablePromise<git$0.RepoInfo> {
     return $Call.ByID(3683556681, path, branch);
 }

@@ -21,7 +21,7 @@ func main() {
 	gitService := NewGitService(repoStore)
 
 	app := application.New(application.Options{
-		Name:        "mygit",
+		Name:        "Mygit",
 		Description: "Minimal read-only local Git GUI",
 		Services: []application.Service{
 			application.NewService(gitService),
@@ -35,7 +35,7 @@ func main() {
 	})
 
 	app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:     "mygit",
+		Title:     "Mygit",
 		Width:     1200,
 		Height:    780,
 		MinWidth:  840,

@@ -49,6 +49,11 @@ func (s *GitService) SetActiveRepo(path string) (git.RepoInfo, error) {
 	return git.GetRepoInfo(path)
 }
 
+func (s *GitService) SetDiffPreferences(viewMode string, ignoreWhitespace bool) error {
+	_, err := s.store.SetDiffPreferences(viewMode, ignoreWhitespace)
+	return err
+}
+
 func (s *GitService) PickRepositoryFolder() (string, error) {
 	app := application.Get()
 	if app == nil {

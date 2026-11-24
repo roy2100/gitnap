@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_NAME="mygit.app"
+APP_NAME="Mygit.app"
 SOURCE_APP="${ROOT_DIR}/bin/${APP_NAME}"
 DEST_DIR="/Applications"
 
@@ -55,11 +55,13 @@ mkdir -p "${DEST_DIR}"
 TARGET_APP="${DEST_DIR}/${APP_NAME}"
 
 # Quit a running installed instance cleanly before replacing the bundle.
-if pgrep -x "mygit" >/dev/null 2>&1; then
-  echo "Closing running mygit instance..."
-  osascript -e 'tell application "mygit" to quit' >/dev/null 2>&1 || true
-  sleep 0.5
-fi
+for running_name in "Mygit" "mygit"; do
+  if pgrep -x "${running_name}" >/dev/null 2>&1; then
+    echo "Closing running ${running_name} instance..."
+    osascript -e "tell application \"${running_name}\" to quit" >/dev/null 2>&1 || true
+    sleep 0.5
+  fi
+done
 
 echo "Installing to ${TARGET_APP}..."
 if [ -w "${DEST_DIR}" ]; then
@@ -74,4 +76,4 @@ else
 fi
 
 echo "Installed ${TARGET_APP}."
-echo "Launch with: open -a mygit"
+echo "Launch with: open -a Mygit"

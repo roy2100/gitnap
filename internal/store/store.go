@@ -17,10 +17,12 @@ type RepoEntry struct {
 	AddedAt string `json:"addedAt"`
 }
 
-// Config holds the persisted list of repositories and the active selection.
+// Config holds the persisted list of repositories, active selection, and UI preferences.
 type Config struct {
-	Repos      []RepoEntry `json:"repos"`
-	ActiveRepo string      `json:"activeRepo"`
+	Repos            []RepoEntry `json:"repos"`
+	ActiveRepo       string      `json:"activeRepo"`
+	DiffViewMode     string      `json:"diffViewMode,omitempty"`
+	IgnoreWhitespace bool        `json:"ignoreWhitespace,omitempty"`
 }
 
 // Store persists Config atomically to a JSON file on disk.
@@ -220,6 +222,29 @@ func (s *Store) SetActiveRepo(repoPath string) (Config, error) {
 	}
 
 	cfg.ActiveRepo = cleanPath
+	if err := s.saveUnlocked(cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+// SetDiffPreferences updates the persisted diff view mode and whitespace setting.
+func (s *Store) SetDiffPreferences(viewMode string, ignoreWhitespace bool) (Config, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if viewMode != "split" {
+		viewMode = "unified"
+	}
+
+	cfg, err := s.loadUnlocked()
+	if err != nil {
+		return Config{}, err
+	}
+
+	cfg.DiffViewMode = viewMode
+	cfg.IgnoreWhitespace = ignoreWhitespace
+
 	if err := s.saveUnlocked(cfg); err != nil {
 		return Config{}, err
 	}

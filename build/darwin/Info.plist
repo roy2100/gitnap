@@ -4,9 +4,9 @@
         <key>CFBundlePackageType</key>
             <string>APPL</string>
         <key>CFBundleName</key>
-            <string>mygit</string>
+            <string>Mygit</string>
         <key>CFBundleExecutable</key>
-            <string>mygit</string>
+            <string>Mygit</string>
         <key>CFBundleIdentifier</key>
             <string>com.roy2100.mygit</string>
         <key>CFBundleVersion</key>

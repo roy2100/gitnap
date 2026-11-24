@@ -6,7 +6,7 @@ version: '3'
 # This information is used to generate the build assets.
 info:
   companyName: "roy2100"
-  productName: "mygit"
+  productName: "Mygit"
   productIdentifier: "com.roy2100.mygit"
   description: "Minimal read-only local Git GUI"
   copyright: "(c) 2026, roy2100"

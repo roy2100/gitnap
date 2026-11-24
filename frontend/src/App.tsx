@@ -101,10 +101,33 @@ export function App() {
   // Diff viewer state & preferences
   const [viewMode, setViewMode] = useState<DiffViewMode>("unified");
   const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
+  const viewModeRef = useRef<DiffViewMode>(viewMode);
+  viewModeRef.current = viewMode;
+  const ignoreWhitespaceRef = useRef(ignoreWhitespace);
+  ignoreWhitespaceRef.current = ignoreWhitespace;
   const [forceLoadDiff, setForceLoadDiff] = useState(false);
   const [diff, setDiff] = useState<DiffResult | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState("");
+
+  const handleChangeViewMode = useCallback((mode: DiffViewMode) => {
+    viewModeRef.current = mode;
+    setViewMode(mode);
+    GitService.SetDiffPreferences(mode, ignoreWhitespaceRef.current).catch(
+      (err) => {
+        setAppError(formatError(err));
+      }
+    );
+  }, []);
+
+  const handleToggleIgnoreWhitespace = useCallback(() => {
+    const next = !ignoreWhitespaceRef.current;
+    ignoreWhitespaceRef.current = next;
+    setIgnoreWhitespace(next);
+    GitService.SetDiffPreferences(viewModeRef.current, next).catch((err) => {
+      setAppError(formatError(err));
+    });
+  }, []);
 
   // Resizable pane widths
   const [sidebarWidth, setSidebarWidth] = useState(() =>
@@ -483,6 +506,14 @@ export function App() {
   useEffect(() => {
     GitService.ListRepos()
       .then((cfg) => {
+        const savedViewMode: DiffViewMode =
+          cfg.diffViewMode === "split" ? "split" : "unified";
+        const savedIgnoreWhitespace = Boolean(cfg.ignoreWhitespace);
+        viewModeRef.current = savedViewMode;
+        ignoreWhitespaceRef.current = savedIgnoreWhitespace;
+        setViewMode(savedViewMode);
+        setIgnoreWhitespace(savedIgnoreWhitespace);
+
         const repoList = cfg.repos ?? [];
         setRepos(repoList);
         const initialPath =
@@ -971,10 +1002,8 @@ export function App() {
                 error={diffError}
                 viewMode={viewMode}
                 ignoreWhitespace={ignoreWhitespace}
-                onChangeViewMode={setViewMode}
-                onToggleIgnoreWhitespace={() =>
-                  setIgnoreWhitespace((prev) => !prev)
-                }
+                onChangeViewMode={handleChangeViewMode}
+                onToggleIgnoreWhitespace={handleToggleIgnoreWhitespace}
                 onForceLoad={() => setForceLoadDiff(true)}
                 scrollResetKey={`${activeRepoPath}:changes:${selectedChange ? changeFileKey(selectedChange) : ""}`}
                 emptyTitle={
@@ -1010,10 +1039,8 @@ export function App() {
               diffError={diffError}
               viewMode={viewMode}
               ignoreWhitespace={ignoreWhitespace}
-              onChangeViewMode={setViewMode}
-              onToggleIgnoreWhitespace={() =>
-                setIgnoreWhitespace((prev) => !prev)
-              }
+              onChangeViewMode={handleChangeViewMode}
+              onToggleIgnoreWhitespace={handleToggleIgnoreWhitespace}
               onForceLoad={() => setForceLoadDiff(true)}
               filesListRef={commitFilesListRef}
               onFocusCommitList={() =>
