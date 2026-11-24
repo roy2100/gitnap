@@ -72,7 +72,6 @@ textarea {
   min-height: 28px;
   background: #2f363d;
   border-bottom: 1px solid #1b1f24;
-  --wails-draggable: drag;
 }
 
 .topbar {
@@ -84,7 +83,6 @@ textarea {
   align-items: stretch;
   padding-left: 0;
   border-bottom: 1px solid #1b1f24;
-  --wails-draggable: drag;
 }
 
 .topbar-item {
@@ -92,7 +90,6 @@ textarea {
   display: flex;
   align-items: center;
   border-right: 1px solid var(--topbar-border);
-  --wails-draggable: no-drag;
 }
 
 .topbar-item-repo {
@@ -218,7 +215,6 @@ textarea {
 
 .topbar-spacer {
   flex: 1;
-  --wails-draggable: drag;
 }
 
 /* Repo & branch switcher popovers */
