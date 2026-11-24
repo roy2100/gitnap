@@ -295,6 +295,21 @@ export function DiffView({
     overscan: 25,
   });
 
+  useEffect(() => {
+    const el = diffScrollRef.current;
+    if (!el) return;
+    let lastWidth = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      const nextWidth = el.clientWidth;
+      if (nextWidth !== lastWidth) {
+        lastWidth = nextWidth;
+        diffVirtualizer.measure();
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [diffVirtualizer, viewMode, hasSearchableDiff]);
+
   const searchResult = useMemo(() => {
     if (!searchOpen || !hasSearchableDiff || !diff?.hunks) {
       return {
@@ -515,6 +530,17 @@ export function DiffView({
   // Non-null snapshot for callbacks (TS drops property narrowing inside them).
   const diffHunks = diff?.hunks ?? [];
 
+  const virtualItems = diffVirtualizer.getVirtualItems();
+  const paddingTop = virtualItems.length > 0 ? virtualItems[0].start : 0;
+  const paddingBottom =
+    virtualItems.length > 0
+      ? Math.max(
+          0,
+          diffVirtualizer.getTotalSize() -
+            virtualItems[virtualItems.length - 1].end
+        )
+      : 0;
+
   return (
     <div className="diff-pane">
       <div className="diff-header">
@@ -722,71 +748,95 @@ export function DiffView({
           </div>
         ) : viewMode === "unified" ? (
           <div className="diff-scroll" ref={diffScrollRef}>
-            <div
-              className="diff-vlist"
-              style={{ height: `${diffVirtualizer.getTotalSize()}px` }}
-            >
-              {diffVirtualizer.getVirtualItems().map((virtualRow) => {
-                const row = unifiedRows[virtualRow.index];
-                if (!row) return null;
-                return (
-                  <div
-                    key={`${effectiveScrollKey}|u|${virtualRow.index}`}
-                    data-index={virtualRow.index}
-                    ref={diffVirtualizer.measureElement}
-                    className="diff-vrow"
-                    style={{
-                      transform: `translateY(${virtualRow.start}px)`,
-                    }}
-                  >
-                    {row.kind === "hunk-header"
-                      ? renderHunkHeader(
-                          diffHunks[row.hunkIndex]?.header ?? ""
-                        )
-                      : renderUnifiedLine(
-                          diffHunks[row.hunkIndex],
-                          row.lineIndex,
-                          highlighted?.[row.hunkIndex],
-                          searchResult.unified?.[row.hunkIndex],
-                          currentMatchIndex
-                        )}
-                  </div>
-                );
-              })}
-            </div>
+            <table className="diff-table">
+              <colgroup>
+                <col style={{ width: "44px" }} />
+                <col style={{ width: "44px" }} />
+                <col style={{ width: "20px" }} />
+                <col />
+              </colgroup>
+              <tbody>
+                {paddingTop > 0 && (
+                  <tr className="diff-spacer-row" aria-hidden="true">
+                    <td colSpan={4} style={{ height: `${paddingTop}px` }} />
+                  </tr>
+                )}
+                {virtualItems.map((virtualRow) => {
+                  const row = unifiedRows[virtualRow.index];
+                  if (!row) return null;
+                  const rowKey = `${effectiveScrollKey}|u|${virtualRow.index}`;
+                  if (row.kind === "hunk-header") {
+                    return renderUnifiedHunkHeader(
+                      rowKey,
+                      virtualRow.index,
+                      diffVirtualizer.measureElement,
+                      diffHunks[row.hunkIndex]?.header ?? ""
+                    );
+                  }
+                  return renderUnifiedLine(
+                    rowKey,
+                    virtualRow.index,
+                    diffVirtualizer.measureElement,
+                    diffHunks[row.hunkIndex],
+                    row.lineIndex,
+                    highlighted?.[row.hunkIndex],
+                    searchResult.unified?.[row.hunkIndex],
+                    currentMatchIndex
+                  );
+                })}
+                {paddingBottom > 0 && (
+                  <tr className="diff-spacer-row" aria-hidden="true">
+                    <td colSpan={4} style={{ height: `${paddingBottom}px` }} />
+                  </tr>
+                )}
+              </tbody>
+            </table>
           </div>
         ) : (
           <div className="diff-scroll" ref={diffScrollRef}>
-            <div
-              className="diff-vlist"
-              style={{ height: `${diffVirtualizer.getTotalSize()}px` }}
-            >
-              {diffVirtualizer.getVirtualItems().map((virtualRow) => {
-                const row = splitRows[virtualRow.index];
-                if (!row) return null;
-                return (
-                  <div
-                    key={`${effectiveScrollKey}|s|${virtualRow.index}`}
-                    data-index={virtualRow.index}
-                    ref={diffVirtualizer.measureElement}
-                    className="diff-vrow"
-                    style={{
-                      transform: `translateY(${virtualRow.start}px)`,
-                    }}
-                  >
-                    {row.kind === "hunk-header"
-                      ? renderHunkHeader(
-                          splitHunks[row.hunkIndex]?.hunk.header ?? ""
-                        )
-                      : renderSplitRow(
-                          splitHunks[row.hunkIndex]?.rows[row.rowIndex],
-                          searchResult.split?.[row.hunkIndex]?.[row.rowIndex],
-                          currentMatchIndex
-                        )}
-                  </div>
-                );
-              })}
-            </div>
+            <table className="diff-table diff-table-split">
+              <colgroup>
+                <col style={{ width: "44px" }} />
+                <col style={{ width: "20px" }} />
+                <col style={{ width: "calc(50% - 64px)" }} />
+                <col style={{ width: "44px" }} />
+                <col style={{ width: "20px" }} />
+                <col style={{ width: "calc(50% - 64px)" }} />
+              </colgroup>
+              <tbody>
+                {paddingTop > 0 && (
+                  <tr className="diff-spacer-row" aria-hidden="true">
+                    <td colSpan={6} style={{ height: `${paddingTop}px` }} />
+                  </tr>
+                )}
+                {virtualItems.map((virtualRow) => {
+                  const row = splitRows[virtualRow.index];
+                  if (!row) return null;
+                  const rowKey = `${effectiveScrollKey}|s|${virtualRow.index}`;
+                  if (row.kind === "hunk-header") {
+                    return renderSplitHunkHeader(
+                      rowKey,
+                      virtualRow.index,
+                      diffVirtualizer.measureElement,
+                      splitHunks[row.hunkIndex]?.hunk.header ?? ""
+                    );
+                  }
+                  return renderSplitRow(
+                    rowKey,
+                    virtualRow.index,
+                    diffVirtualizer.measureElement,
+                    splitHunks[row.hunkIndex]?.rows[row.rowIndex],
+                    searchResult.split?.[row.hunkIndex]?.[row.rowIndex],
+                    currentMatchIndex
+                  );
+                })}
+                {paddingBottom > 0 && (
+                  <tr className="diff-spacer-row" aria-hidden="true">
+                    <td colSpan={6} style={{ height: `${paddingBottom}px` }} />
+                  </tr>
+                )}
+              </tbody>
+            </table>
           </div>
         )}
       </div>
@@ -794,16 +844,54 @@ export function DiffView({
   );
 }
 
-function renderHunkHeader(header: string) {
+function renderUnifiedHunkHeader(
+  rowKey: string,
+  index: number,
+  measureRef: (node: HTMLTableRowElement | null) => void,
+  header: string
+) {
   return (
-    <div className="diff-hunk-vrow">
-      <span className="diff-hunk-ellipsis">⋯</span>
-      <span className="diff-hunk-code">{header}</span>
-    </div>
+    <tr
+      key={rowKey}
+      data-index={index}
+      ref={measureRef}
+      className="diff-hunk-row"
+    >
+      <td className="gutter-hunk" colSpan={2}>
+        ⋯
+      </td>
+      <td className="diff-hunk-marker" />
+      <td className="diff-hunk-code">{header}</td>
+    </tr>
+  );
+}
+
+function renderSplitHunkHeader(
+  rowKey: string,
+  index: number,
+  measureRef: (node: HTMLTableRowElement | null) => void,
+  header: string
+) {
+  return (
+    <tr
+      key={rowKey}
+      data-index={index}
+      ref={measureRef}
+      className="diff-hunk-row"
+    >
+      <td className="gutter-hunk">⋯</td>
+      <td className="diff-hunk-marker" />
+      <td colSpan={4} className="diff-hunk-code">
+        {header}
+      </td>
+    </tr>
   );
 }
 
 function renderUnifiedLine(
+  rowKey: string,
+  index: number,
+  measureRef: (node: HTMLTableRowElement | null) => void,
   hunk: DiffHunk | undefined,
   lineIndex: number,
   highlighted: HighlightedHunk | undefined,
@@ -820,30 +908,33 @@ function renderUnifiedLine(
 
   const rowClass =
     line.type === "add"
-      ? "diff-unified-vrow diff-line-add"
+      ? "diff-line-row diff-line-add"
       : line.type === "del"
-        ? "diff-unified-vrow diff-line-del"
-        : "diff-unified-vrow";
+        ? "diff-line-row diff-line-del"
+        : "diff-line-row";
 
   const marker = line.type === "add" ? "+" : line.type === "del" ? "-" : " ";
 
   return (
-    <div className={rowClass}>
-      <span className="diff-gutter">
+    <tr key={rowKey} data-index={index} ref={measureRef} className={rowClass}>
+      <td className="diff-gutter">
         {line.oldLine > 0 ? line.oldLine : ""}
-      </span>
-      <span className="diff-gutter">
+      </td>
+      <td className="diff-gutter">
         {line.newLine > 0 ? line.newLine : ""}
-      </span>
-      <span className="diff-marker">{marker}</span>
-      <span className="diff-code">
+      </td>
+      <td className="diff-marker">{marker}</td>
+      <td className="diff-code">
         {renderSpans(spans, line.type, hunkMatches?.[lineIndex], activeMatchIndex)}
-      </span>
-    </div>
+      </td>
+    </tr>
   );
 }
 
 function renderSplitRow(
+  rowKey: string,
+  index: number,
+  measureRef: (node: HTMLTableRowElement | null) => void,
   row: SplitRow | undefined,
   rowMatches: { left?: LineMatch[]; right?: LineMatch[] } | undefined,
   activeMatchIndex: number
@@ -863,45 +954,46 @@ function renderSplitRow(
       : "";
 
   return (
-    <div className="diff-split-vrow">
-      <div className={`diff-split-cell ${leftClass}`}>
-        <span className="diff-gutter">
-          {left && left.line.oldLine > 0 ? left.line.oldLine : ""}
-        </span>
-        <span className="diff-marker">
-          {left ? (left.line.type === "del" ? "-" : " ") : ""}
-        </span>
-        <span className="diff-code">
-          {left
-            ? renderSpans(
-                left.spans,
-                left.line.type,
-                rowMatches?.left,
-                activeMatchIndex
-              )
-            : "\u200b"}
-        </span>
-      </div>
+    <tr
+      key={rowKey}
+      data-index={index}
+      ref={measureRef}
+      className="diff-line-row"
+    >
+      <td className={`diff-gutter ${leftClass}`}>
+        {left && left.line.oldLine > 0 ? left.line.oldLine : ""}
+      </td>
+      <td className={`diff-marker ${leftClass}`}>
+        {left ? (left.line.type === "del" ? "-" : " ") : ""}
+      </td>
+      <td className={`diff-code ${leftClass}`}>
+        {left
+          ? renderSpans(
+              left.spans,
+              left.line.type,
+              rowMatches?.left,
+              activeMatchIndex
+            )
+          : "\u200b"}
+      </td>
 
-      <div className={`diff-split-cell ${rightClass}`}>
-        <span className="diff-gutter diff-split-divider">
-          {right && right.line.newLine > 0 ? right.line.newLine : ""}
-        </span>
-        <span className="diff-marker">
-          {right ? (right.line.type === "add" ? "+" : " ") : ""}
-        </span>
-        <span className="diff-code">
-          {right
-            ? renderSpans(
-                right.spans,
-                right.line.type,
-                rowMatches?.right,
-                activeMatchIndex,
-                row.kind !== "context"
-              )
-            : "\u200b"}
-        </span>
-      </div>
-    </div>
+      <td className={`diff-gutter diff-split-divider ${rightClass}`}>
+        {right && right.line.newLine > 0 ? right.line.newLine : ""}
+      </td>
+      <td className={`diff-marker ${rightClass}`}>
+        {right ? (right.line.type === "add" ? "+" : " ") : ""}
+      </td>
+      <td className={`diff-code ${rightClass}`}>
+        {right
+          ? renderSpans(
+              right.spans,
+              right.line.type,
+              rowMatches?.right,
+              activeMatchIndex,
+              row.kind !== "context"
+            )
+          : "\u200b"}
+      </td>
+    </tr>
   );
 }
