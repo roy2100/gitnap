@@ -22,7 +22,8 @@ import {
   type SearchSpan,
 } from "../lib/diffSearch";
 import {
-  highlightDiffHunks,
+  getCachedHighlight,
+  subscribeHighlightDiffHunks,
   type HighlightedHunk,
   type RenderedSpan,
 } from "../lib/highlighter";
@@ -165,6 +166,20 @@ function renderSpans(
   });
 }
 
+const HIGHLIGHT_HOLD_MS = 32;
+
+interface RenderedDiff {
+  diff: DiffResult | null;
+  scrollKey: string;
+  highlighted: (HighlightedHunk | undefined)[] | null;
+}
+
+function isHighlightableDiff(d: DiffResult | null): d is DiffResult {
+  return Boolean(
+    d && !d.isBinary && !d.isTooLarge && d.hunks && d.hunks.length > 0
+  );
+}
+
 export function DiffView({
   diff,
   loading,
@@ -182,23 +197,59 @@ export function DiffView({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
-  const [highlighted, setHighlighted] = useState<HighlightedHunk[] | null>(null);
   const settingsRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const diffScrollRef = useRef<HTMLDivElement>(null);
   const effectiveScrollKey =
     scrollResetKey ?? `${diff?.oldPath ?? ""}:${diff?.path ?? ""}`;
-  const lastScrollKeyRef = useRef(effectiveScrollKey);
-  const prevDiffRef = useRef(diff);
+  const [rendered, setRendered] = useState<RenderedDiff>(() => ({
+    diff,
+    scrollKey: effectiveScrollKey,
+    highlighted: isHighlightableDiff(diff) ? getCachedHighlight(diff.hunks) : null,
+  }));
+  const renderedDiffRef = useRef<DiffResult | null>(rendered.diff);
+  renderedDiffRef.current = rendered.diff;
+
+  const propCachedHighlight = isHighlightableDiff(diff)
+    ? getCachedHighlight(diff.hunks)
+    : null;
+  const canSwapImmediately =
+    Boolean(error) ||
+    !isHighlightableDiff(diff) ||
+    propCachedHighlight !== null ||
+    rendered.diff === null;
+
+  let displayDiff: DiffResult | null;
+  let displayScrollKey: string;
+  let displayHighlighted: (HighlightedHunk | undefined)[] | null;
+
+  if (rendered.diff === diff) {
+    displayDiff = rendered.diff;
+    displayScrollKey = effectiveScrollKey;
+    displayHighlighted = rendered.highlighted ?? propCachedHighlight;
+  } else if (canSwapImmediately) {
+    displayDiff = diff;
+    displayScrollKey = effectiveScrollKey;
+    displayHighlighted = propCachedHighlight;
+  } else {
+    // Brief hold window while the worker highlights the new file's first viewport,
+    // so both diff content and syntax colors swap atomically without a plain-text flash.
+    displayDiff = rendered.diff;
+    displayScrollKey = rendered.scrollKey;
+    displayHighlighted = rendered.highlighted;
+  }
+
+  const lastScrollKeyRef = useRef(displayScrollKey);
+  const prevDiffRef = useRef(displayDiff);
   const pendingScrollResetRef = useRef(false);
 
   const hasSearchableDiff = Boolean(
     !error &&
-      diff &&
-      !diff.isBinary &&
-      !diff.isTooLarge &&
-      diff.hunks &&
-      diff.hunks.length > 0
+      displayDiff &&
+      !displayDiff.isBinary &&
+      !displayDiff.isTooLarge &&
+      displayDiff.hunks &&
+      displayDiff.hunks.length > 0
   );
 
   useEffect(() => {
@@ -220,44 +271,71 @@ export function DiffView({
   }, [settingsOpen]);
 
   useEffect(() => {
-    const hunks = diff?.hunks;
-    if (!diff || !hunks || hunks.length === 0 || diff.isBinary || diff.isTooLarge) {
-      setHighlighted(null);
+    if (error || !isHighlightableDiff(diff)) {
+      setRendered({ diff, scrollKey: effectiveScrollKey, highlighted: null });
       return;
     }
 
-    let cancelled = false;
-    // Clear stale syntax tokens immediately while keeping plain/inline segments visible.
-    setHighlighted(null);
+    const cached = getCachedHighlight(diff.hunks);
+    if (cached) {
+      setRendered({ diff, scrollKey: effectiveScrollKey, highlighted: cached });
+      return;
+    }
 
-    highlightDiffHunks(hunks, diff.path)
-      .then((res) => {
-        if (!cancelled) {
-          setHighlighted(res);
+    const shouldHold =
+      renderedDiffRef.current !== null && renderedDiffRef.current !== diff;
+
+    if (!shouldHold) {
+      setRendered({ diff, scrollKey: effectiveScrollKey, highlighted: null });
+    }
+
+    let firstBatchArrived = false;
+    let holdTimer: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
+
+    const cancel = subscribeHighlightDiffHunks(
+      diff.hunks!,
+      diff.path,
+      (hl) => {
+        if (disposed) return;
+        firstBatchArrived = true;
+        if (holdTimer !== null) {
+          clearTimeout(holdTimer);
+          holdTimer = null;
         }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setHighlighted(null);
+        setRendered({ diff, scrollKey: effectiveScrollKey, highlighted: hl });
+      }
+    );
+
+    if (shouldHold && !firstBatchArrived) {
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        if (!disposed && !firstBatchArrived) {
+          setRendered({ diff, scrollKey: effectiveScrollKey, highlighted: null });
         }
-      });
+      }, HIGHLIGHT_HOLD_MS);
+    }
 
     return () => {
-      cancelled = true;
+      disposed = true;
+      if (holdTimer !== null) {
+        clearTimeout(holdTimer);
+      }
+      cancel();
     };
-  }, [diff]);
+  }, [diff, effectiveScrollKey, error]);
 
   const splitHunks = useMemo(() => {
-    if (viewMode !== "split" || !diff?.hunks) return [];
-    return diff.hunks.map((hunk, idx) => ({
+    if (viewMode !== "split" || !displayDiff?.hunks) return [];
+    return displayDiff.hunks.map((hunk, idx) => ({
       hunk,
-      rows: buildSplitRows(hunk, highlighted?.[idx]),
+      rows: buildSplitRows(hunk, displayHighlighted?.[idx]),
     }));
-  }, [viewMode, diff, highlighted]);
+  }, [viewMode, displayDiff, displayHighlighted]);
 
   const unifiedRows = useMemo<UnifiedVRow[]>(() => {
-    if (viewMode !== "unified" || !diff?.hunks) return [];
-    const hunks = diff.hunks;
+    if (viewMode !== "unified" || !displayDiff?.hunks) return [];
+    const hunks = displayDiff.hunks;
     const rows: UnifiedVRow[] = [];
     hunks.forEach((_hunk, hunkIndex) => {
       rows.push({ kind: "hunk-header", hunkIndex });
@@ -267,7 +345,7 @@ export function DiffView({
       }
     });
     return rows;
-  }, [viewMode, diff]);
+  }, [viewMode, displayDiff]);
 
   const splitRows = useMemo<SplitVRow[]>(() => {
     if (viewMode !== "split") return [];
@@ -289,7 +367,7 @@ export function DiffView({
     getScrollElement: () => diffScrollRef.current,
     // Per-file measurement keys: switching files must not reuse wrapped
     // heights measured for a different file at the same index.
-    getItemKey: (index) => `${effectiveScrollKey}|${viewMode}|${index}`,
+    getItemKey: (index) => `${displayScrollKey}|${viewMode}|${index}`,
     estimateSize: (index) =>
       activeRows[index]?.kind === "hunk-header" ? 24 : 18,
     overscan: 25,
@@ -311,7 +389,7 @@ export function DiffView({
   }, [diffVirtualizer, viewMode, hasSearchableDiff]);
 
   const searchResult = useMemo(() => {
-    if (!searchOpen || !hasSearchableDiff || !diff?.hunks) {
+    if (!searchOpen || !hasSearchableDiff || !displayDiff?.hunks) {
       return {
         total: 0,
         unified: null as LineMatch[][][] | null,
@@ -331,7 +409,7 @@ export function DiffView({
     let total = 0;
 
     if (viewMode === "unified") {
-      const unified = diff.hunks.map((hunk) =>
+      const unified = displayDiff.hunks.map((hunk) =>
         (hunk.lines ?? []).map((line) => {
           const m = findLineMatches(line.content, regex, total);
           total += m.length;
@@ -364,11 +442,11 @@ export function DiffView({
       })
     );
     return { total, unified: null, split };
-  }, [searchOpen, searchQuery, hasSearchableDiff, diff, viewMode, splitHunks]);
+  }, [searchOpen, searchQuery, hasSearchableDiff, displayDiff, viewMode, splitHunks]);
 
   useEffect(() => {
     setActiveMatchIndex(0);
-  }, [diff, viewMode, searchQuery]);
+  }, [displayDiff, viewMode, searchQuery]);
 
   const currentMatchIndex =
     searchResult.total > 0 && activeMatchIndex < searchResult.total
@@ -383,13 +461,13 @@ export function DiffView({
   }, [searchOpen, hasSearchableDiff]);
 
   useLayoutEffect(() => {
-    if (lastScrollKeyRef.current !== effectiveScrollKey) {
-      lastScrollKeyRef.current = effectiveScrollKey;
+    if (lastScrollKeyRef.current !== displayScrollKey) {
+      lastScrollKeyRef.current = displayScrollKey;
       pendingScrollResetRef.current = true;
     }
 
-    if (diff !== prevDiffRef.current) {
-      prevDiffRef.current = diff;
+    if (displayDiff !== prevDiffRef.current) {
+      prevDiffRef.current = displayDiff;
       if (pendingScrollResetRef.current) {
         const container = diffScrollRef.current;
         if (container) {
@@ -399,7 +477,7 @@ export function DiffView({
         pendingScrollResetRef.current = false;
       }
     }
-  }, [effectiveScrollKey, diff]);
+  }, [displayScrollKey, displayDiff]);
 
   // Maps each in-diff match index to its flattened virtual row so offscreen
   // matches scroll into view reliably even while virtualized (unmounted).
@@ -524,16 +602,16 @@ export function DiffView({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [searchOpen, hasSearchableDiff, settingsOpen, goToNextMatch, goToPrevMatch]);
 
-  const pathDisplay = diff
-    ? diff.oldPath && diff.oldPath !== diff.path
-      ? `${diff.oldPath} → ${diff.path}`
-      : diff.path
+  const pathDisplay = displayDiff
+    ? displayDiff.oldPath && displayDiff.oldPath !== displayDiff.path
+      ? `${displayDiff.oldPath} → ${displayDiff.path}`
+      : displayDiff.path
     : "";
 
-  const pathParts = diff ? splitPath(diff.path) : null;
+  const pathParts = displayDiff ? splitPath(displayDiff.path) : null;
 
   // Non-null snapshot for callbacks (TS drops property narrowing inside them).
-  const diffHunks = diff?.hunks ?? [];
+  const diffHunks = displayDiff?.hunks ?? [];
 
   const virtualItems = diffVirtualizer.getVirtualItems();
   const paddingTop = virtualItems.length > 0 ? virtualItems[0].start : 0;
@@ -550,10 +628,10 @@ export function DiffView({
     <div className="diff-pane">
       <div className="diff-header">
         <div className="diff-filepath" title={pathDisplay}>
-          {diff && pathParts ? (
+          {displayDiff && pathParts ? (
             <>
-              {diff.oldPath && diff.oldPath !== diff.path && (
-                <span className="file-dir">{diff.oldPath} → </span>
+              {displayDiff.oldPath && displayDiff.oldPath !== displayDiff.path && (
+                <span className="file-dir">{displayDiff.oldPath} → </span>
               )}
               {pathParts.dir && <span className="file-dir">{pathParts.dir}</span>}
               <span className="file-basename">{pathParts.base}</span>
@@ -564,10 +642,10 @@ export function DiffView({
         </div>
 
         <div className="diff-header-actions" ref={settingsRef}>
-          {diff && !diff.isBinary && !diff.isTooLarge && (
+          {displayDiff && !displayDiff.isBinary && !displayDiff.isTooLarge && (
             <span className="diff-stats">
-              <span className="stat-add">+{diff.additions}</span>
-              <span className="stat-del">-{diff.deletions}</span>
+              <span className="stat-add">+{displayDiff.additions}</span>
+              <span className="stat-del">-{displayDiff.deletions}</span>
             </span>
           )}
 
@@ -714,41 +792,41 @@ export function DiffView({
             <h3 className="center-state-title">Failed to load diff</h3>
             <p className="center-state-desc">{error}</p>
           </div>
-        ) : loading && !diff ? (
+        ) : loading && !displayDiff ? (
           <div className="center-state">
             <p className="center-state-desc">Loading diff...</p>
           </div>
-        ) : !diff ? (
+        ) : !displayDiff ? (
           <div className="center-state">
             <FileCode2 size={28} color="var(--text-muted)" />
             <h3 className="center-state-title">{emptyTitle}</h3>
             <p className="center-state-desc">{emptyDescription}</p>
           </div>
-        ) : diff.isBinary ? (
+        ) : displayDiff.isBinary ? (
           <div className="center-state">
             <FileCode2 size={28} color="var(--text-muted)" />
             <h3 className="center-state-title">Binary file</h3>
             <p className="center-state-desc">
-              {diff.message || "Binary file cannot be displayed as text."}
+              {displayDiff.message || "Binary file cannot be displayed as text."}
             </p>
           </div>
-        ) : diff.isTooLarge ? (
+        ) : displayDiff.isTooLarge ? (
           <div className="center-state">
             <FileWarning size={28} color="var(--warning-fg)" />
             <h3 className="center-state-title">Large diff hidden</h3>
             <p className="center-state-desc">
-              {diff.message || "This diff is too large to render automatically."}
+              {displayDiff.message || "This diff is too large to render automatically."}
             </p>
             <button type="button" className="btn" onClick={onForceLoad}>
               Load anyway
             </button>
           </div>
-        ) : !diff.hunks || diff.hunks.length === 0 ? (
+        ) : !displayDiff.hunks || displayDiff.hunks.length === 0 ? (
           <div className="center-state">
             <FileCode2 size={28} color="var(--text-muted)" />
             <h3 className="center-state-title">No textual diff</h3>
             <p className="center-state-desc">
-              {diff.message || "This file has no textual changes to display."}
+              {displayDiff.message || "This file has no textual changes to display."}
             </p>
           </div>
         ) : viewMode === "unified" ? (
@@ -769,7 +847,7 @@ export function DiffView({
                 {virtualItems.map((virtualRow) => {
                   const row = unifiedRows[virtualRow.index];
                   if (!row) return null;
-                  const rowKey = `${effectiveScrollKey}|u|${virtualRow.index}`;
+                  const rowKey = `${displayScrollKey}|u|${virtualRow.index}`;
                   if (row.kind === "hunk-header") {
                     return renderUnifiedHunkHeader(
                       rowKey,
@@ -784,7 +862,7 @@ export function DiffView({
                     diffVirtualizer.measureElement,
                     diffHunks[row.hunkIndex],
                     row.lineIndex,
-                    highlighted?.[row.hunkIndex],
+                    displayHighlighted?.[row.hunkIndex],
                     searchResult.unified?.[row.hunkIndex],
                     currentMatchIndex
                   );
@@ -817,7 +895,7 @@ export function DiffView({
                 {virtualItems.map((virtualRow) => {
                   const row = splitRows[virtualRow.index];
                   if (!row) return null;
-                  const rowKey = `${effectiveScrollKey}|s|${virtualRow.index}`;
+                  const rowKey = `${displayScrollKey}|s|${virtualRow.index}`;
                   if (row.kind === "hunk-header") {
                     return renderSplitHunkHeader(
                       rowKey,

@@ -142,7 +142,7 @@ async function getHighlighter(): Promise<HighlighterCore> {
   return highlighterPromise;
 }
 
-async function ensureLanguage(lang: string): Promise<HighlighterCore | null> {
+export async function ensureLanguage(lang: string): Promise<HighlighterCore | null> {
   const loader = LANG_LOADERS[lang];
   if (!loader) {
     return null;
@@ -292,9 +292,72 @@ export function toPlainHighlighted(hunks: DiffHunk[]): HighlightedHunk[] {
 }
 
 /**
- * Tokenize every hunk with Shiki (JS regex engine, no WASM). Old-side context
+ * Tokenize a single hunk with Shiki (JS regex engine, no WASM). Old-side context
  * (del + context) and new-side context (add + context) are each highlighted
  * as contiguous snippets so multi-line comments and strings keep proper state.
+ */
+export function highlightSingleHunk(
+  hunk: DiffHunk,
+  hl: HighlighterCore | null,
+  lang: string | null
+): HighlightedHunk {
+  const lines = hunk.lines ?? [];
+  if (!hl || !lang || lines.length === 0) {
+    return {
+      lines: lines.map((line) => buildPlainSpans(line.content, line.segments)),
+    };
+  }
+
+  // Highlight old-side context (del + context) and new-side context (add + context)
+  // as contiguous snippets so multi-line comments and strings keep proper state.
+  const oldIndices: number[] = [];
+  const oldLines: string[] = [];
+  const newIndices: number[] = [];
+  const newLines: string[] = [];
+
+  lines.forEach((line, idx) => {
+    if (line.type === "del" || line.type === "context") {
+      oldIndices.push(idx);
+      oldLines.push(line.content);
+    }
+    if (line.type === "add" || line.type === "context") {
+      newIndices.push(idx);
+      newLines.push(line.content);
+    }
+  });
+
+  const lineTokens: (ThemedToken[] | undefined)[] = new Array(lines.length);
+
+  if (oldLines.length > 0) {
+    const oldResult = hl.codeToTokens(oldLines.join("\n"), {
+      lang,
+      theme: "github-light",
+    });
+    oldIndices.forEach((lineIdx, pos) => {
+      lineTokens[lineIdx] = oldResult.tokens[pos];
+    });
+  }
+
+  if (newLines.length > 0) {
+    const newResult = hl.codeToTokens(newLines.join("\n"), {
+      lang,
+      theme: "github-light",
+    });
+    newIndices.forEach((lineIdx, pos) => {
+      // Prefer new-side tokens for context lines; identical in almost all cases.
+      lineTokens[lineIdx] = newResult.tokens[pos];
+    });
+  }
+
+  return {
+    lines: lines.map((line, idx) =>
+      mergeTokensAndSegments(line.content, lineTokens[idx], line.segments)
+    ),
+  };
+}
+
+/**
+ * Tokenize every hunk with Shiki (JS regex engine, no WASM).
  * Runs in a Web Worker via highlightDiffHunks; call directly only as fallback.
  */
 export async function highlightDiffHunksMainThread(
@@ -308,59 +371,5 @@ export async function highlightDiffHunksMainThread(
   const lang = detectLanguage(filePath);
   const hl = lang ? await ensureLanguage(lang) : null;
 
-  return hunks.map((hunk) => {
-    const lines = hunk.lines ?? [];
-    if (!hl || !lang || lines.length === 0) {
-      return {
-        lines: lines.map((line) => buildPlainSpans(line.content, line.segments)),
-      };
-    }
-
-    // Highlight old-side context (del + context) and new-side context (add + context)
-    // as contiguous snippets so multi-line comments and strings keep proper state.
-    const oldIndices: number[] = [];
-    const oldLines: string[] = [];
-    const newIndices: number[] = [];
-    const newLines: string[] = [];
-
-    lines.forEach((line, idx) => {
-      if (line.type === "del" || line.type === "context") {
-        oldIndices.push(idx);
-        oldLines.push(line.content);
-      }
-      if (line.type === "add" || line.type === "context") {
-        newIndices.push(idx);
-        newLines.push(line.content);
-      }
-    });
-
-    const lineTokens: (ThemedToken[] | undefined)[] = new Array(lines.length);
-
-    if (oldLines.length > 0) {
-      const oldResult = hl.codeToTokens(oldLines.join("\n"), {
-        lang,
-        theme: "github-light",
-      });
-      oldIndices.forEach((lineIdx, pos) => {
-        lineTokens[lineIdx] = oldResult.tokens[pos];
-      });
-    }
-
-    if (newLines.length > 0) {
-      const newResult = hl.codeToTokens(newLines.join("\n"), {
-        lang,
-        theme: "github-light",
-      });
-      newIndices.forEach((lineIdx, pos) => {
-        // Prefer new-side tokens for context lines; identical in almost all cases.
-        lineTokens[lineIdx] = newResult.tokens[pos];
-      });
-    }
-
-    return {
-      lines: lines.map((line, idx) =>
-        mergeTokensAndSegments(line.content, lineTokens[idx], line.segments)
-      ),
-    };
-  });
+  return hunks.map((hunk) => highlightSingleHunk(hunk, hl, lang));
 }

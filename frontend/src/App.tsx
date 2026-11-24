@@ -18,6 +18,7 @@ import { DeleteBranchModal } from "./components/DeleteBranchModal";
 import { DiffView, type DiffViewMode } from "./components/DiffView";
 import { Sidebar, changeFileKey, type SidebarTab } from "./components/Sidebar";
 import { TopBar, type SyncAction } from "./components/TopBar";
+import { prewarmHighlighter } from "./lib/highlighter";
 import { LRUCache } from "./lib/lruCache";
 
 const COMMIT_PAGE_SIZE = 100;
@@ -336,6 +337,7 @@ export function App() {
         if (seq !== detailSeqRef.current) return;
         setCommitDetail(cachedDetail);
         const cachedFiles = cachedDetail.files ?? [];
+        prewarmHighlighter(cachedFiles.map((f) => f.path));
         const cachedMatch =
           (preferredFileKey &&
             cachedFiles.find((f) => commitFileKey(f) === preferredFileKey)) ||
@@ -356,6 +358,7 @@ export function App() {
         commitDetailCache.set(detailCacheKey, detail);
         setCommitDetail(detail);
         const files = detail.files ?? [];
+        prewarmHighlighter(files.map((f) => f.path));
         const match =
           (preferredFileKey &&
             files.find((f) => commitFileKey(f) === preferredFileKey)) ||
@@ -495,6 +498,7 @@ export function App() {
 
         setRepoInfo(info);
         setChanges(safeChanges);
+        prewarmHighlighter(safeChanges.map((c) => c.path));
         setLastRefreshedAt(new Date());
         lastRefreshMsRef.current = Date.now();
 
@@ -589,6 +593,7 @@ export function App() {
 
           setRepoInfo(snap.repoInfo);
           setChanges(safeChanges);
+          prewarmHighlighter(safeChanges.map((c) => c.path));
           setSelectedChange(firstChange);
           setLastRefreshedAt(new Date());
 
@@ -615,6 +620,7 @@ export function App() {
             }
           });
         } else {
+          prewarmHighlighter([]);
           setActiveRepoPath(initialPath);
         }
 
