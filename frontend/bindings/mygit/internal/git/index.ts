@@ -12,5 +12,6 @@ export type {
     DiffLine,
     DiffResult,
     DiffSegment,
-    RepoInfo
+    RepoInfo,
+    SyncStatus
 } from "./models.js";

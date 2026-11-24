@@ -1,6 +1,13 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Search, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  Search,
+  X,
+} from "lucide-react";
 import type {
   ChangedFile,
   CommitSummary,
@@ -18,7 +25,21 @@ interface SidebarProps {
   onChangesFilterChange: (q: string) => void;
   selectedChangeKey: string;
   onSelectChange: (file: ChangedFile) => void;
+  uncheckedKeys: Set<string>;
+  onToggleFileCheck: (key: string) => void;
+  onToggleAllCheck: () => void;
+  commitSummary: string;
+  onCommitSummaryChange: (v: string) => void;
+  commitDescription: string;
+  onCommitDescriptionChange: (v: string) => void;
+  onCommit: () => Promise<void> | void;
+  isCommitting: boolean;
+  currentBranch: string;
+  isDetached: boolean;
   commits: CommitSummary[];
+  incomingCommits: CommitSummary[];
+  upstreamName: string;
+  aheadCount: number;
   commitFilter: string;
   onCommitFilterChange: (q: string) => void;
   selectedCommitHash: string;
@@ -44,7 +65,21 @@ export function Sidebar({
   onChangesFilterChange,
   selectedChangeKey,
   onSelectChange,
+  uncheckedKeys,
+  onToggleFileCheck,
+  onToggleAllCheck,
+  commitSummary,
+  onCommitSummaryChange,
+  commitDescription,
+  onCommitDescriptionChange,
+  onCommit,
+  isCommitting,
+  currentBranch,
+  isDetached,
   commits,
+  incomingCommits,
+  upstreamName,
+  aheadCount,
   commitFilter,
   onCommitFilterChange,
   selectedCommitHash,
@@ -57,6 +92,8 @@ export function Sidebar({
   onFocusCommitFiles,
 }: SidebarProps) {
   const changesListRef = useRef<HTMLDivElement>(null);
+  const masterCheckboxRef = useRef<HTMLInputElement>(null);
+  const [incomingExpanded, setIncomingExpanded] = useState(true);
 
   const filteredChanges = useMemo(() => {
     const q = changesFilter.trim().toLowerCase();
@@ -67,6 +104,33 @@ export function Sidebar({
         (f.oldPath && f.oldPath.toLowerCase().includes(q))
     );
   }, [changes, changesFilter]);
+
+  const selectedCount = useMemo(() => {
+    let count = 0;
+    for (const f of changes) {
+      if (!uncheckedKeys.has(changeFileKey(f))) {
+        count++;
+      }
+    }
+    return count;
+  }, [changes, uncheckedKeys]);
+
+  const allChecked = changes.length > 0 && selectedCount === changes.length;
+  const someChecked = selectedCount > 0 && selectedCount < changes.length;
+
+  useEffect(() => {
+    if (masterCheckboxRef.current) {
+      masterCheckboxRef.current.indeterminate = someChecked;
+    }
+  }, [someChecked]);
+
+  const canCommit =
+    selectedCount > 0 && commitSummary.trim().length > 0 && !isCommitting;
+
+  const commitButtonLabel =
+    currentBranch && !isDetached && currentBranch !== "HEAD (unborn)"
+      ? `Commit to ${currentBranch}`
+      : "Commit";
 
   const rowVirtualizer = useVirtualizer({
     count: commits.length,
@@ -167,6 +231,15 @@ export function Sidebar({
     rowVirtualizer.scrollToIndex(nextIdx, { align: "auto" });
   };
 
+  const handleCommitInputKeyDown = (
+    e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>
+  ) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && canCommit) {
+      e.preventDefault();
+      onCommit();
+    }
+  };
+
   return (
     <aside className="sidebar" style={{ width }}>
       <div className="sidebar-tabs" role="tablist">
@@ -191,6 +264,22 @@ export function Sidebar({
           onClick={() => onTabChange("history")}
         >
           <span>History</span>
+          {incomingCommits.length > 0 && (
+            <span
+              className="tab-badge tab-badge-incoming"
+              title={`${incomingCommits.length} incoming commit${incomingCommits.length === 1 ? "" : "s"}`}
+            >
+              ↓{incomingCommits.length}
+            </span>
+          )}
+          {aheadCount > 0 && (
+            <span
+              className="tab-badge tab-badge-ahead"
+              title={`${aheadCount} unpushed commit${aheadCount === 1 ? "" : "s"}`}
+            >
+              ↑{aheadCount}
+            </span>
+          )}
         </button>
       </div>
 
@@ -219,6 +308,23 @@ export function Sidebar({
             </div>
           </div>
 
+          {changes.length > 0 && (
+            <label className="changes-select-bar">
+              <input
+                ref={masterCheckboxRef}
+                type="checkbox"
+                className="file-checkbox"
+                checked={allChecked}
+                onChange={onToggleAllCheck}
+              />
+              <span>
+                {selectedCount === changes.length
+                  ? `${changes.length} changed file${changes.length === 1 ? "" : "s"}`
+                  : `${selectedCount} / ${changes.length} selected`}
+              </span>
+            </label>
+          )}
+
           <div
             key="changes-list"
             ref={changesListRef}
@@ -237,6 +343,7 @@ export function Sidebar({
               filteredChanges.map((file) => {
                 const key = changeFileKey(file);
                 const selected = key === selectedChangeKey;
+                const checked = !uncheckedKeys.has(key);
                 const { dir, base } = splitPath(file.path);
                 const title =
                   file.oldPath && file.oldPath !== file.path
@@ -255,6 +362,14 @@ export function Sidebar({
                       onSelectChange(file);
                     }}
                   >
+                    <input
+                      type="checkbox"
+                      className="file-checkbox"
+                      checked={checked}
+                      aria-label={`Include ${file.path} in commit`}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={() => onToggleFileCheck(key)}
+                    />
                     <div className="file-path-full">
                       {dir && <span className="file-dir">{dir}</span>}
                       <span className="file-basename">{base}</span>
@@ -272,6 +387,41 @@ export function Sidebar({
               })
             )}
           </div>
+
+          <form
+            className="commit-box"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (canCommit) onCommit();
+            }}
+          >
+            <input
+              type="text"
+              className="text-input commit-summary-input"
+              placeholder="Summary (required)"
+              value={commitSummary}
+              disabled={isCommitting}
+              onChange={(e) => onCommitSummaryChange(e.target.value)}
+              onKeyDown={handleCommitInputKeyDown}
+            />
+            <textarea
+              className="commit-desc-input"
+              rows={3}
+              placeholder="Description"
+              value={commitDescription}
+              disabled={isCommitting}
+              onChange={(e) => onCommitDescriptionChange(e.target.value)}
+              onKeyDown={handleCommitInputKeyDown}
+            />
+            <button
+              type="submit"
+              className="btn btn-primary commit-submit-btn"
+              disabled={!canCommit}
+              title="Commit selected changes (Cmd+Enter)"
+            >
+              {isCommitting ? "Committing..." : commitButtonLabel}
+            </button>
+          </form>
         </>
       ) : (
         <>
@@ -297,6 +447,61 @@ export function Sidebar({
               )}
             </div>
           </div>
+
+          {incomingCommits.length > 0 && (
+            <div className="incoming-section">
+              <button
+                type="button"
+                className="incoming-header"
+                onClick={() => setIncomingExpanded((prev) => !prev)}
+                aria-expanded={incomingExpanded}
+              >
+                {incomingExpanded ? (
+                  <ChevronDown size={13} />
+                ) : (
+                  <ChevronRight size={13} />
+                )}
+                <ArrowDown size={12} className="incoming-header-icon" />
+                <span className="incoming-header-title">
+                  Incoming{upstreamName ? ` (${upstreamName})` : ""}
+                </span>
+                <span className="tab-badge tab-badge-incoming">
+                  {incomingCommits.length}
+                </span>
+              </button>
+
+              {incomingExpanded && (
+                <div className="incoming-list" role="listbox" aria-label="Incoming commits">
+                  {incomingCommits.map((commit) => {
+                    const selected = commit.hash === selectedCommitHash;
+                    return (
+                      <div
+                        key={commit.hash}
+                        role="option"
+                        aria-selected={selected}
+                        className={`incoming-row${selected ? " selected" : ""}`}
+                        onClick={() => onSelectCommit(commit.hash)}
+                      >
+                        <div className="commit-row-top">
+                          <span className="commit-subject" title={commit.subject}>
+                            {commit.subject || "(no commit message)"}
+                          </span>
+                          <ArrowDown
+                            size={12}
+                            className="commit-sync-icon commit-incoming-icon"
+                            aria-label="Incoming from remote"
+                          />
+                        </div>
+                        <div className="commit-meta">
+                          {commit.author} · {commit.relativeDate}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           <div
             key="history-list"
@@ -340,8 +545,19 @@ export function Sidebar({
                         onSelectCommit(commit.hash);
                       }}
                     >
-                      <div className="commit-subject" title={commit.subject}>
-                        {commit.subject || "(no commit message)"}
+                      <div className="commit-row-top">
+                        <span className="commit-subject" title={commit.subject}>
+                          {commit.subject || "(no commit message)"}
+                        </span>
+                        {commit.unpushed && (
+                          <span
+                            className="commit-sync-icon commit-unpushed-icon"
+                            title="Not pushed to remote"
+                            aria-label="Unpushed"
+                          >
+                            <ArrowUp size={12} />
+                          </span>
+                        )}
                       </div>
                       <div className="commit-meta">
                         {commit.author} · {commit.relativeDate}

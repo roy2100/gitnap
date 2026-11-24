@@ -1,19 +1,31 @@
 package git
 
+// SyncStatus describes the current branch's remote tracking and ahead/behind state.
+type SyncStatus struct {
+	HasUpstream bool   `json:"hasUpstream"`
+	Upstream    string `json:"upstream,omitempty"`
+	Remote      string `json:"remote,omitempty"`
+	Ahead       int    `json:"ahead"`
+	Behind      int    `json:"behind"`
+}
+
 // RepoInfo describes the current state of a local Git repository.
 type RepoInfo struct {
-	Path         string `json:"path"`
-	Name         string `json:"name"`
-	Branch       string `json:"branch"`
-	IsDetached   bool   `json:"isDetached"`
-	HasCommits   bool   `json:"hasCommits"`
-	ChangedCount int    `json:"changedCount"`
+	Path         string     `json:"path"`
+	Name         string     `json:"name"`
+	Branch       string     `json:"branch"`
+	IsDetached   bool       `json:"isDetached"`
+	HasCommits   bool       `json:"hasCommits"`
+	ChangedCount int        `json:"changedCount"`
+	Sync         SyncStatus `json:"sync"`
 }
 
 // BranchInfo describes a single local branch.
 type BranchInfo struct {
-	Name      string `json:"name"`
-	IsCurrent bool   `json:"isCurrent"`
+	Name         string `json:"name"`
+	IsCurrent    bool   `json:"isCurrent"`
+	LastActive   string `json:"lastActive"`
+	LastActiveAt int64  `json:"lastActiveAt"`
 }
 
 // BranchList is the branch switcher payload: local branches plus context.
@@ -42,6 +54,7 @@ type CommitSummary struct {
 	Email        string `json:"email"`
 	DateISO      string `json:"dateISO"`
 	RelativeDate string `json:"relativeDate"`
+	Unpushed     bool   `json:"unpushed"`
 }
 
 // CommitFile represents a file modified inside a specific commit.
@@ -56,16 +69,16 @@ type CommitFile struct {
 
 // CommitDetail holds metadata and changed files for a selected commit.
 type CommitDetail struct {
-	Hash       string       `json:"hash"`
-	ShortHash  string       `json:"shortHash"`
-	Subject    string       `json:"subject"`
-	Body       string       `json:"body"`
-	Author     string       `json:"author"`
-	Email      string       `json:"email"`
-	DateISO    string       `json:"dateISO"`
-	Additions  int          `json:"additions"`
-	Deletions  int          `json:"deletions"`
-	Files      []CommitFile `json:"files"`
+	Hash      string       `json:"hash"`
+	ShortHash string       `json:"shortHash"`
+	Subject   string       `json:"subject"`
+	Body      string       `json:"body"`
+	Author    string       `json:"author"`
+	Email     string       `json:"email"`
+	DateISO   string       `json:"dateISO"`
+	Additions int          `json:"additions"`
+	Deletions int          `json:"deletions"`
+	Files     []CommitFile `json:"files"`
 }
 
 // DiffSegment is an inline slice of a diff line, marked whether it changed relative to its paired line.

@@ -65,6 +65,7 @@ func GetRepoInfo(path string) (RepoInfo, error) {
 		return RepoInfo{}, err
 	}
 	info.ChangedCount = len(changes)
+	info.Sync = GetSyncStatus(top, hasCommits, info.IsDetached)
 	return info, nil
 }
 
@@ -142,6 +143,26 @@ func GetCommits(path string, skip, limit int, query string) ([]CommitSummary, er
 		return nil, err
 	}
 
+	commits := parseCommitLog(out)
+	if len(commits) > 0 {
+		isDetached := false
+		if _, symErr := runGit(context.Background(), path, "symbolic-ref", "--short", "HEAD"); symErr != nil {
+			isDetached = true
+		}
+		sync := GetSyncStatus(path, true, isDetached)
+		unpushed := getUnpushedHashes(path, sync)
+		if len(unpushed) > 0 {
+			for i := range commits {
+				if _, ok := unpushed[commits[i].Hash]; ok {
+					commits[i].Unpushed = true
+				}
+			}
+		}
+	}
+	return commits, nil
+}
+
+func parseCommitLog(out []byte) []CommitSummary {
 	records := bytes.Split(out, []byte{0x1e})
 	commits := make([]CommitSummary, 0, len(records))
 	for _, rec := range records {
@@ -163,7 +184,7 @@ func GetCommits(path string, skip, limit int, query string) ([]CommitSummary, er
 			RelativeDate: fields[6],
 		})
 	}
-	return commits, nil
+	return commits
 }
 
 // GetCommitDetail returns commit metadata and changed files with +/- stats.

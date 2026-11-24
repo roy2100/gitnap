@@ -11,7 +11,10 @@ import (
 	"time"
 )
 
-const defaultGitTimeout = 15 * time.Second
+const (
+	defaultGitTimeout = 15 * time.Second
+	networkGitTimeout = 60 * time.Second
+)
 
 // GitError wraps an error returned by the git CLI including exit code and stderr.
 type GitError struct {
@@ -34,9 +37,19 @@ func (e *GitError) Unwrap() error {
 }
 
 func runGit(ctx context.Context, repoPath string, args ...string) ([]byte, error) {
+	return runGitWithTimeout(ctx, repoPath, defaultGitTimeout, nil, args...)
+}
+
+// runGitNetwork executes remote-facing git commands with a longer timeout and
+// terminal prompts disabled so credential prompts never block indefinitely.
+func runGitNetwork(ctx context.Context, repoPath string, args ...string) ([]byte, error) {
+	return runGitWithTimeout(ctx, repoPath, networkGitTimeout, []string{"GIT_TERMINAL_PROMPT=0"}, args...)
+}
+
+func runGitWithTimeout(ctx context.Context, repoPath string, timeout time.Duration, extraEnv []string, args ...string) ([]byte, error) {
 	if ctx == nil {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.Background(), defaultGitTimeout)
+		ctx, cancel = context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 	}
 
@@ -49,11 +62,15 @@ func runGit(ctx context.Context, repoPath string, args ...string) ([]byte, error
 
 	cmd := exec.CommandContext(ctx, "git", fullArgs...)
 	// Prevent git from taking index.lock on read-only queries or localizing messages.
-	cmd.Env = append(os.Environ(),
+	env := append(os.Environ(),
 		"GIT_OPTIONAL_LOCKS=0",
 		"LC_ALL=C",
 		"GIT_PAGER=cat",
 	)
+	if len(extraEnv) > 0 {
+		env = append(env, extraEnv...)
+	}
+	cmd.Env = env
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDown,
+  ArrowDownUp,
+  ArrowUp,
   Check,
   ChevronDown,
   FolderGit2,
@@ -7,12 +10,16 @@ import {
   Plus,
   RefreshCw,
   Trash2,
+  UploadCloud,
 } from "lucide-react";
 import type {
+  BranchInfo,
   BranchList,
   RepoInfo,
 } from "../../bindings/mygit/internal/git/models";
 import type { RepoEntry } from "../../bindings/mygit/internal/store/models";
+
+export type SyncAction = "fetch" | "pull" | "push" | null;
 
 interface TopBarProps {
   repos: RepoEntry[];
@@ -20,6 +27,7 @@ interface TopBarProps {
   repoInfo: RepoInfo | null;
   branchList: BranchList | null;
   isRefreshing: boolean;
+  syncAction: SyncAction;
   lastRefreshedAt: Date | null;
   sidebarWidth: number;
   onSelectRepo: (path: string) => void;
@@ -27,34 +35,57 @@ interface TopBarProps {
   onOpenAddRepo: () => void;
   onRefresh: () => void;
   onSwitchBranch: (branch: string) => void;
+  onRequestDeleteBranch: (branch: BranchInfo) => void;
+  onFetch: () => void;
+  onPull: () => void;
+  onPush: () => void;
 }
 
 function BranchRow({
-  name,
-  isCurrent,
+  branch,
   onPick,
+  onRequestDelete,
 }: {
-  name: string;
-  isCurrent: boolean;
+  branch: BranchInfo;
   onPick: () => void;
+  onRequestDelete: () => void;
 }) {
   return (
     <div
       className="repo-popover-item"
       onClick={onPick}
-      title={isCurrent ? `${name} (current)` : name}
+      title={branch.isCurrent ? `${branch.name} (current)` : branch.name}
     >
       <Check
         size={14}
         style={{
-          visibility: isCurrent ? "visible" : "hidden",
+          visibility: branch.isCurrent ? "visible" : "hidden",
           color: "var(--accent)",
           flexShrink: 0,
         }}
       />
       <div className="repo-popover-info">
-        <span className="repo-popover-name">{name}</span>
+        <span className="repo-popover-name">{branch.name}</span>
       </div>
+      {branch.lastActive && (
+        <span className="branch-last-active" title={branch.lastActive}>
+          {branch.lastActive}
+        </span>
+      )}
+      {!branch.isCurrent && (
+        <button
+          type="button"
+          className="repo-remove-btn"
+          title={`Delete branch ${branch.name}`}
+          aria-label={`Delete branch ${branch.name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onRequestDelete();
+          }}
+        >
+          <Trash2 size={13} />
+        </button>
+      )}
     </div>
   );
 }
@@ -65,6 +96,7 @@ export function TopBar({
   repoInfo,
   branchList,
   isRefreshing,
+  syncAction,
   lastRefreshedAt,
   sidebarWidth,
   onSelectRepo,
@@ -72,6 +104,10 @@ export function TopBar({
   onOpenAddRepo,
   onRefresh,
   onSwitchBranch,
+  onRequestDeleteBranch,
+  onFetch,
+  onPull,
+  onPush,
 }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [filter, setFilter] = useState("");
@@ -174,6 +210,42 @@ export function TopBar({
         second: "2-digit",
       })}`
     : "Cmd+R";
+
+  const sync = repoInfo?.sync;
+  const hasRemote = Boolean(sync && (sync.remote || sync.hasUpstream));
+  const remoteName = sync?.remote || "origin";
+
+  let syncTitle = `Fetch ${remoteName}`;
+  let syncSub = sync?.upstream || remoteName;
+  let syncTooltip = `Fetch updates from ${remoteName}`;
+  let SyncIcon = ArrowDownUp;
+  let syncHandler = onFetch;
+  let showMiniFetch = false;
+
+  if (sync && repoInfo) {
+    if (!sync.hasUpstream && !repoInfo.isDetached && repoInfo.hasCommits) {
+      syncTitle = "Publish branch";
+      syncSub = `to ${remoteName}`;
+      syncTooltip = `Publish ${repoInfo.branch} to ${remoteName}`;
+      SyncIcon = UploadCloud;
+      syncHandler = onPush;
+      showMiniFetch = Boolean(sync.remote);
+    } else if (sync.behind > 0) {
+      syncTitle = `Pull ${remoteName}`;
+      syncSub = sync.upstream || remoteName;
+      syncTooltip = `Pull ${sync.behind} incoming commit${sync.behind === 1 ? "" : "s"} from ${syncSub}`;
+      SyncIcon = ArrowDown;
+      syncHandler = onPull;
+      showMiniFetch = true;
+    } else if (sync.ahead > 0) {
+      syncTitle = `Push ${remoteName}`;
+      syncSub = sync.upstream || remoteName;
+      syncTooltip = `Push ${sync.ahead} local commit${sync.ahead === 1 ? "" : "s"} to ${syncSub}`;
+      SyncIcon = ArrowUp;
+      syncHandler = onPush;
+      showMiniFetch = true;
+    }
+  }
 
   return (
     <header className="topbar-shell">
@@ -295,7 +367,11 @@ export function TopBar({
           </button>
 
           {branchOpen && (
-            <div className="repo-popover" role="dialog" aria-label="Branches">
+            <div
+              className="repo-popover branch-popover"
+              role="dialog"
+              aria-label="Branches"
+            >
               <div className="repo-popover-search">
                 <input
                   ref={branchSearchInputRef}
@@ -322,11 +398,14 @@ export function TopBar({
                           Default Branch
                         </div>
                         <BranchRow
-                          name={defaultBranchEntry.name}
-                          isCurrent={defaultBranchEntry.isCurrent}
+                          branch={defaultBranchEntry}
                           onPick={() => {
                             setBranchOpen(false);
                             onSwitchBranch(defaultBranchEntry.name);
+                          }}
+                          onRequestDelete={() => {
+                            setBranchOpen(false);
+                            onRequestDeleteBranch(defaultBranchEntry);
                           }}
                         />
                       </>
@@ -339,11 +418,14 @@ export function TopBar({
                         {otherBranches.map((b) => (
                           <BranchRow
                             key={b.name}
-                            name={b.name}
-                            isCurrent={b.isCurrent}
+                            branch={b}
                             onPick={() => {
                               setBranchOpen(false);
                               onSwitchBranch(b.name);
+                            }}
+                            onRequestDelete={() => {
+                              setBranchOpen(false);
+                              onRequestDeleteBranch(b);
                             }}
                           />
                         ))}
@@ -355,6 +437,65 @@ export function TopBar({
             </div>
           )}
         </div>
+
+        {activeRepoPath && hasRemote && (
+          <div className="topbar-item topbar-sync-group">
+            <button
+              type="button"
+              className="topbar-btn topbar-btn-sync"
+              onClick={syncHandler}
+              disabled={syncAction !== null}
+              title={syncTooltip}
+            >
+              <SyncIcon
+                size={15}
+                className={`topbar-icon${syncAction !== null && !showMiniFetch ? " spin" : ""}`}
+              />
+              <div className="topbar-meta">
+                <span className="topbar-value" style={{ fontSize: "12px" }}>
+                  {syncAction === "pull"
+                    ? "Pulling..."
+                    : syncAction === "push"
+                      ? "Pushing..."
+                      : syncAction === "fetch" && !showMiniFetch
+                        ? "Fetching..."
+                        : syncTitle}
+                </span>
+                <span className="topbar-label">{syncSub}</span>
+              </div>
+              {sync && (sync.ahead > 0 || sync.behind > 0) && (
+                <span className="topbar-sync-badges">
+                  {sync.behind > 0 && (
+                    <span className="sync-badge sync-badge-behind">
+                      ↓{sync.behind}
+                    </span>
+                  )}
+                  {sync.ahead > 0 && (
+                    <span className="sync-badge sync-badge-ahead">
+                      ↑{sync.ahead}
+                    </span>
+                  )}
+                </span>
+              )}
+            </button>
+
+            {showMiniFetch && (
+              <button
+                type="button"
+                className="topbar-btn topbar-btn-fetch-mini"
+                onClick={onFetch}
+                disabled={syncAction !== null}
+                title={`Fetch ${remoteName}`}
+                aria-label={`Fetch ${remoteName}`}
+              >
+                <ArrowDownUp
+                  size={14}
+                  className={`topbar-icon${syncAction === "fetch" ? " spin" : ""}`}
+                />
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="topbar-item">
           <button

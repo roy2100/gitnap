@@ -9,7 +9,7 @@ import (
 	"mygit/internal/store"
 )
 
-// GitService exposes repository management and read-only Git queries to the frontend.
+// GitService exposes repository management and Git operations to the frontend.
 type GitService struct {
 	store *store.Store
 }
@@ -84,6 +84,30 @@ func (s *GitService) ListBranches(path string) (git.BranchList, error) {
 
 func (s *GitService) SwitchBranch(path, branch string) (git.RepoInfo, error) {
 	return git.SwitchBranch(path, branch)
+}
+
+func (s *GitService) DeleteBranch(path, branch string, force bool) error {
+	return git.DeleteBranch(path, branch, force)
+}
+
+func (s *GitService) GetIncomingCommits(path string) ([]git.CommitSummary, error) {
+	return git.GetIncomingCommits(path)
+}
+
+func (s *GitService) FetchRemote(path string) (git.RepoInfo, error) {
+	return git.FetchRemote(path)
+}
+
+func (s *GitService) PullBranch(path string) (git.RepoInfo, error) {
+	return git.PullBranch(path)
+}
+
+func (s *GitService) PushBranch(path string) (git.RepoInfo, error) {
+	return git.PushBranch(path)
+}
+
+func (s *GitService) CommitChanges(path, summary, description string, paths []string) (git.RepoInfo, error) {
+	return git.CommitChanges(path, summary, description, paths)
 }
 
 func (s *GitService) GetWorkingChanges(path string) ([]git.ChangedFile, error) {

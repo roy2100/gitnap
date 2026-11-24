@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { FolderGit2, Plus } from "lucide-react";
 import { GitService } from "../bindings/mygit";
 import type {
+  BranchInfo,
   BranchList,
   ChangedFile,
   CommitDetail,
@@ -13,9 +14,10 @@ import type {
 import type { RepoEntry } from "../bindings/mygit/internal/store/models";
 import { AddRepoModal } from "./components/AddRepoModal";
 import { CommitDetailPane, commitFileKey } from "./components/CommitDetailPane";
+import { DeleteBranchModal } from "./components/DeleteBranchModal";
 import { DiffView, type DiffViewMode } from "./components/DiffView";
 import { Sidebar, changeFileKey, type SidebarTab } from "./components/Sidebar";
-import { TopBar } from "./components/TopBar";
+import { TopBar, type SyncAction } from "./components/TopBar";
 
 const COMMIT_PAGE_SIZE = 100;
 const DEFAULT_SIDEBAR_WIDTH = 280;
@@ -47,18 +49,25 @@ export function App() {
   const [branchList, setBranchList] = useState<BranchList | null>(null);
   const [appError, setAppError] = useState("");
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [syncAction, setSyncAction] = useState<SyncAction>(null);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [branchToDelete, setBranchToDelete] = useState<BranchInfo | null>(null);
 
   const [activeTab, setActiveTab] = useState<SidebarTab>("changes");
 
-  // Changes state
+  // Changes & Commit composer state
   const [changes, setChanges] = useState<ChangedFile[]>([]);
   const [changesFilter, setChangesFilter] = useState("");
   const [selectedChange, setSelectedChange] = useState<ChangedFile | null>(null);
+  const [uncheckedKeys, setUncheckedKeys] = useState<Set<string>>(() => new Set());
+  const [commitSummary, setCommitSummary] = useState("");
+  const [commitDescription, setCommitDescription] = useState("");
+  const [isCommitting, setIsCommitting] = useState(false);
 
   // History state
   const [commits, setCommits] = useState<CommitSummary[]>([]);
+  const [incomingCommits, setIncomingCommits] = useState<CommitSummary[]>([]);
   const [commitFilter, setCommitFilter] = useState("");
   const [debouncedCommitFilter, setDebouncedCommitFilter] = useState("");
   const [hasMoreCommits, setHasMoreCommits] = useState(false);
@@ -283,7 +292,12 @@ export function App() {
   );
 
   const loadCommitsList = useCallback(
-    async (repoPath: string, query: string, preserveSelection: boolean) => {
+    async (
+      repoPath: string,
+      query: string,
+      preserveSelection: boolean,
+      incomingHashes?: Set<string>
+    ) => {
       const seq = ++commitsSeqRef.current;
       if (!repoPath) return "";
       const commitList = await GitService.GetCommits(
@@ -299,10 +313,12 @@ export function App() {
       setHasMoreCommits(safeCommits.length === COMMIT_PAGE_SIZE);
 
       const curHash = selectedCommitHashRef.current;
+      const hasCur =
+        Boolean(curHash) &&
+        (safeCommits.some((c) => c.hash === curHash) ||
+          Boolean(incomingHashes?.has(curHash)));
       const nextHash =
-        preserveSelection && curHash && safeCommits.some((c) => c.hash === curHash)
-          ? curHash
-          : (safeCommits[0]?.hash ?? "");
+        preserveSelection && hasCur ? curHash : (safeCommits[0]?.hash ?? "");
       setSelectedCommitHash(nextHash);
       return nextHash;
     },
@@ -317,7 +333,9 @@ export function App() {
         setBranchList(null);
         setChanges([]);
         setSelectedChange(null);
+        setUncheckedKeys(new Set());
         setCommits([]);
+        setIncomingCommits([]);
         setSelectedCommitHash("");
         setCommitDetail(null);
         setSelectedCommitFile(null);
@@ -328,20 +346,45 @@ export function App() {
       setIsRefreshing(true);
       setAppError("");
       try {
-        const [info, workingChanges, branches, nextHash] = await Promise.all([
-          GitService.GetRepoInfo(repoPath),
-          GitService.GetWorkingChanges(repoPath),
-          GitService.ListBranches(repoPath),
-          loadCommitsList(repoPath, query, preserveSelection),
-        ]);
+        const [info, workingChanges, branches, incoming, commitList] =
+          await Promise.all([
+            GitService.GetRepoInfo(repoPath),
+            GitService.GetWorkingChanges(repoPath),
+            GitService.ListBranches(repoPath),
+            GitService.GetIncomingCommits(repoPath),
+            GitService.GetCommits(repoPath, 0, COMMIT_PAGE_SIZE, query),
+          ]);
         if (seq !== repoSeqRef.current) return null;
 
         const safeChanges = workingChanges ?? [];
+        const safeIncoming = incoming ?? [];
+        const safeCommits = commitList ?? [];
+        const incomingSet = new Set(safeIncoming.map((c) => c.hash));
+
+        // Synchronize commit list state with monotonic guard.
+        const cSeq = ++commitsSeqRef.current;
+        if (cSeq === commitsSeqRef.current) {
+          setCommits(safeCommits);
+          setHasMoreCommits(safeCommits.length === COMMIT_PAGE_SIZE);
+        }
+
         setRepoInfo(info);
         setBranchList(branches ?? null);
         setChanges(safeChanges);
+        setIncomingCommits(safeIncoming);
         setLastRefreshedAt(new Date());
         lastRefreshMsRef.current = Date.now();
+
+        // Prune uncheckedKeys for files that are no longer changed.
+        const currentKeys = new Set(safeChanges.map(changeFileKey));
+        setUncheckedKeys((prev) => {
+          if (prev.size === 0) return prev;
+          const next = new Set<string>();
+          for (const k of prev) {
+            if (currentKeys.has(k)) next.add(k);
+          }
+          return next.size === prev.size ? prev : next;
+        });
 
         const curChange = selectedChangeRef.current;
         const nextChange =
@@ -354,6 +397,17 @@ export function App() {
             : (safeChanges[0] ?? null);
         setSelectedChange(nextChange);
 
+        const curHash = selectedCommitHashRef.current;
+        const keepCurHash =
+          preserveSelection &&
+          Boolean(curHash) &&
+          (safeCommits.some((c) => c.hash === curHash) ||
+            incomingSet.has(curHash));
+        const nextHash = keepCurHash
+          ? curHash
+          : (safeCommits[0]?.hash ?? safeIncoming[0]?.hash ?? "");
+        setSelectedCommitHash(nextHash);
+
         return { nextChange, nextHash };
       } catch (err) {
         if (seq !== repoSeqRef.current) return null;
@@ -365,7 +419,7 @@ export function App() {
         }
       }
     },
-    [loadCommitsList]
+    []
   );
 
   // Initial startup load.
@@ -476,13 +530,13 @@ export function App() {
   // Auto-refresh on window focus (throttled to avoid double-triggering after dialogs).
   useEffect(() => {
     const onFocus = () => {
-      if (!activeRepoPath || addModalOpen) return;
+      if (!activeRepoPath || addModalOpen || branchToDelete !== null) return;
       if (Date.now() - lastRefreshMsRef.current < 2000) return;
       handleRefresh();
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [activeRepoPath, addModalOpen, handleRefresh]);
+  }, [activeRepoPath, addModalOpen, branchToDelete, handleRefresh]);
 
   // Cmd+R / Ctrl+R refreshes Git data instead of reloading the webview.
   useEffect(() => {
@@ -511,6 +565,116 @@ export function App() {
     [activeRepoPath, debouncedCommitFilter, loadRepositoryData]
   );
 
+  const handleConfirmDeleteBranch = useCallback(
+    async (branchName: string, force: boolean) => {
+      if (!activeRepoPath) return;
+      await GitService.DeleteBranch(activeRepoPath, branchName, force);
+      await loadRepositoryData(activeRepoPath, debouncedCommitFilter, true);
+    },
+    [activeRepoPath, debouncedCommitFilter, loadRepositoryData]
+  );
+
+  const runSyncAction = useCallback(
+    async (action: Exclude<SyncAction, null>, fn: (path: string) => Promise<RepoInfo>) => {
+      if (!activeRepoPath || syncAction !== null) return;
+      setSyncAction(action);
+      setAppError("");
+      try {
+        const info = await fn(activeRepoPath);
+        setRepoInfo(info);
+        await loadRepositoryData(activeRepoPath, debouncedCommitFilter, true);
+      } catch (err) {
+        setAppError(formatError(err));
+      } finally {
+        setSyncAction(null);
+      }
+    },
+    [activeRepoPath, syncAction, debouncedCommitFilter, loadRepositoryData]
+  );
+
+  const handleFetch = useCallback(
+    () => runSyncAction("fetch", (p) => GitService.FetchRemote(p)),
+    [runSyncAction]
+  );
+  const handlePull = useCallback(
+    () => runSyncAction("pull", (p) => GitService.PullBranch(p)),
+    [runSyncAction]
+  );
+  const handlePush = useCallback(
+    () => runSyncAction("push", (p) => GitService.PushBranch(p)),
+    [runSyncAction]
+  );
+
+  const handleToggleFileCheck = useCallback((key: string) => {
+    setUncheckedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleAllCheck = useCallback(() => {
+    setUncheckedKeys((prev) => {
+      const allSelected = changes.every((f) => !prev.has(changeFileKey(f)));
+      if (allSelected) {
+        return new Set(changes.map(changeFileKey));
+      }
+      return new Set();
+    });
+  }, [changes]);
+
+  const handleCommit = useCallback(async () => {
+    if (!activeRepoPath || isCommitting) return;
+    const selectedPaths = changes
+      .filter((f) => !uncheckedKeys.has(changeFileKey(f)))
+      .map((f) => f.path);
+    if (selectedPaths.length === 0 || !commitSummary.trim()) return;
+
+    setIsCommitting(true);
+    setAppError("");
+    try {
+      const info = await GitService.CommitChanges(
+        activeRepoPath,
+        commitSummary,
+        commitDescription,
+        selectedPaths
+      );
+      setRepoInfo(info);
+      setCommitSummary("");
+      setCommitDescription("");
+      setUncheckedKeys(new Set());
+      const res = await loadRepositoryData(activeRepoPath, debouncedCommitFilter, false);
+      if (res && activeTab === "changes") {
+        await loadWorkingDiff(
+          activeRepoPath,
+          res.nextChange,
+          ignoreWhitespace,
+          false
+        );
+      }
+    } catch (err) {
+      setAppError(formatError(err));
+    } finally {
+      setIsCommitting(false);
+    }
+  }, [
+    activeRepoPath,
+    isCommitting,
+    changes,
+    uncheckedKeys,
+    commitSummary,
+    commitDescription,
+    debouncedCommitFilter,
+    activeTab,
+    ignoreWhitespace,
+    loadRepositoryData,
+    loadWorkingDiff,
+  ]);
+
   const handleSelectRepo = async (repoPath: string) => {
     if (repoPath === activeRepoPath) return;
     setAppError("");
@@ -523,6 +687,9 @@ export function App() {
     setCommitFilter("");
     setDebouncedCommitFilter("");
     setSelectedChange(null);
+    setUncheckedKeys(new Set());
+    setCommitSummary("");
+    setCommitDescription("");
     setSelectedCommitHash("");
     setForceLoadDiff(false);
     setActiveRepoPath(repoPath);
@@ -537,6 +704,9 @@ export function App() {
     setCommitFilter("");
     setDebouncedCommitFilter("");
     setSelectedChange(null);
+    setUncheckedKeys(new Set());
+    setCommitSummary("");
+    setCommitDescription("");
     setSelectedCommitHash("");
     setForceLoadDiff(false);
     if (info.path === activeRepoPath) {
@@ -558,7 +728,9 @@ export function App() {
           setRepoInfo(null);
           setBranchList(null);
           setChanges([]);
+          setUncheckedKeys(new Set());
           setCommits([]);
+          setIncomingCommits([]);
           setSelectedChange(null);
           setSelectedCommitHash("");
           setCommitDetail(null);
@@ -611,6 +783,7 @@ export function App() {
         repoInfo={repoInfo}
         branchList={branchList}
         isRefreshing={isRefreshing}
+        syncAction={syncAction}
         lastRefreshedAt={lastRefreshedAt}
         sidebarWidth={sidebarWidth}
         onSelectRepo={handleSelectRepo}
@@ -618,6 +791,10 @@ export function App() {
         onOpenAddRepo={() => setAddModalOpen(true)}
         onRefresh={handleRefresh}
         onSwitchBranch={handleSwitchBranch}
+        onRequestDeleteBranch={(b) => setBranchToDelete(b)}
+        onFetch={handleFetch}
+        onPull={handlePull}
+        onPush={handlePush}
       />
 
       {appError && (
@@ -638,8 +815,8 @@ export function App() {
           <FolderGit2 size={42} color="var(--text-muted)" />
           <h2 className="center-state-title">No Local Repository Selected</h2>
           <p className="center-state-desc">
-            Add a local Git repository to inspect working tree changes, staged
-            diffs, and commit history.
+            Add a local Git repository to inspect working tree changes, commit
+            updates, manage branches, and sync with remotes.
           </p>
           <button
             type="button"
@@ -667,7 +844,21 @@ export function App() {
               setForceLoadDiff(false);
               setSelectedChange(file);
             }}
+            uncheckedKeys={uncheckedKeys}
+            onToggleFileCheck={handleToggleFileCheck}
+            onToggleAllCheck={handleToggleAllCheck}
+            commitSummary={commitSummary}
+            onCommitSummaryChange={setCommitSummary}
+            commitDescription={commitDescription}
+            onCommitDescriptionChange={setCommitDescription}
+            onCommit={handleCommit}
+            isCommitting={isCommitting}
+            currentBranch={repoInfo?.branch ?? ""}
+            isDetached={repoInfo?.isDetached ?? false}
             commits={commits}
+            incomingCommits={incomingCommits}
+            upstreamName={repoInfo?.sync?.upstream ?? ""}
+            aheadCount={repoInfo?.sync?.ahead ?? 0}
             commitFilter={commitFilter}
             onCommitFilterChange={setCommitFilter}
             selectedCommitHash={selectedCommitHash}
@@ -761,6 +952,16 @@ export function App() {
         open={addModalOpen}
         onClose={() => setAddModalOpen(false)}
         onAdded={handleAddRepo}
+      />
+
+      <DeleteBranchModal
+        branch={branchToDelete}
+        isDefault={
+          Boolean(branchToDelete) &&
+          branchToDelete?.name === branchList?.defaultBranch
+        }
+        onClose={() => setBranchToDelete(null)}
+        onConfirmDelete={handleConfirmDeleteBranch}
       />
     </div>
   );

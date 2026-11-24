@@ -7,6 +7,8 @@
 export interface BranchInfo {
     "name": string;
     "isCurrent": boolean;
+    "lastActive": string;
+    "lastActiveAt": number;
 }
 
 /**
@@ -77,6 +79,7 @@ export interface CommitSummary {
     "email": string;
     "dateISO": string;
     "relativeDate": string;
+    "unpushed": boolean;
 }
 
 /**
@@ -140,4 +143,16 @@ export interface RepoInfo {
     "isDetached": boolean;
     "hasCommits": boolean;
     "changedCount": number;
+    "sync": SyncStatus;
+}
+
+/**
+ * SyncStatus describes the current branch's remote tracking and ahead/behind state.
+ */
+export interface SyncStatus {
+    "hasUpstream": boolean;
+    "upstream"?: string;
+    "remote"?: string;
+    "ahead": number;
+    "behind": number;
 }

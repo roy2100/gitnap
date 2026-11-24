@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
-// ListBranches returns all local branches with the current and default
-// branches marked. Output is NUL-delimited so odd branch names stay intact.
+// ListBranches returns all local branches sorted by most recent committer date,
+// with the current and default branches marked and last active timestamps attached.
 func ListBranches(path string) (BranchList, error) {
 	top, err := ValidateRepo(path)
 	if err != nil {
@@ -18,27 +19,46 @@ func ListBranches(path string) (BranchList, error) {
 	list := BranchList{Branches: []BranchInfo{}}
 
 	out, err := runGit(context.Background(), top,
-		"for-each-ref", "--format=%(HEAD)%00%(refname:short)", "refs/heads")
+		"for-each-ref",
+		"--sort=-committerdate",
+		"--format=%(HEAD)%00%(refname:short)%00%(committerdate:relative)%00%(committerdate:unix)",
+		"refs/heads",
+	)
 	if err != nil {
 		return BranchList{}, err
 	}
 
-	// Each entry is "<HEAD-marker>\x00<shortname>" on its own line ("*"
-	// marks HEAD). Ref names cannot contain newlines, so line splitting is
-	// safe; the NUL keeps marker and name apart.
+	// Each entry is "<HEAD>\x00<shortname>\x00<relative>\x00<unix>" on its own line.
+	// Ref names cannot contain newlines, so line splitting is safe while NUL keeps fields distinct.
 	for _, line := range strings.Split(string(out), "\n") {
 		line = strings.TrimSuffix(line, "\x00")
 		if line == "" {
 			continue
 		}
-		marker, name, ok := strings.Cut(line, "\x00")
-		if !ok || name == "" {
+		fields := strings.SplitN(line, "\x00", 4)
+		if len(fields) < 2 {
 			continue
 		}
+		marker := fields[0]
+		name := fields[1]
+		if name == "" {
+			continue
+		}
+		var lastActive string
+		var lastActiveAt int64
+		if len(fields) >= 3 {
+			lastActive = fields[2]
+		}
+		if len(fields) >= 4 {
+			lastActiveAt, _ = strconv.ParseInt(strings.TrimSpace(fields[3]), 10, 64)
+		}
+
 		isCurrent := strings.TrimSpace(marker) == "*"
 		list.Branches = append(list.Branches, BranchInfo{
-			Name:      name,
-			IsCurrent: isCurrent,
+			Name:         name,
+			IsCurrent:    isCurrent,
+			LastActive:   lastActive,
+			LastActiveAt: lastActiveAt,
 		})
 		if isCurrent {
 			list.Current = name
@@ -58,6 +78,18 @@ func ListBranches(path string) (BranchList, error) {
 	return list, nil
 }
 
+func validateBranchName(top, branch string) (string, error) {
+	name := strings.TrimSpace(branch)
+	if name == "" || strings.HasPrefix(name, "-") {
+		return "", errors.New("invalid branch name")
+	}
+	if _, err := runGit(context.Background(), top,
+		"check-ref-format", "--branch", name); err != nil {
+		return "", fmt.Errorf("invalid branch name %q", name)
+	}
+	return name, nil
+}
+
 // SwitchBranch checks out an existing local branch and returns the refreshed
 // repo state. It never forces: when local changes would be overwritten,
 // git refuses and the error is returned for the UI to display.
@@ -67,17 +99,39 @@ func SwitchBranch(path, branch string) (RepoInfo, error) {
 		return RepoInfo{}, err
 	}
 
-	name := strings.TrimSpace(branch)
-	if name == "" || strings.HasPrefix(name, "-") {
-		return RepoInfo{}, errors.New("invalid branch name")
-	}
-	if _, err := runGit(context.Background(), top,
-		"check-ref-format", "--branch", name); err != nil {
-		return RepoInfo{}, fmt.Errorf("invalid branch name %q", name)
+	name, err := validateBranchName(top, branch)
+	if err != nil {
+		return RepoInfo{}, err
 	}
 
 	if _, err := runGit(context.Background(), top, "switch", name); err != nil {
 		return RepoInfo{}, err
 	}
 	return GetRepoInfo(top)
+}
+
+// DeleteBranch deletes a non-current local branch using -d (safe) or -D (force).
+func DeleteBranch(path, branch string, force bool) error {
+	top, err := ValidateRepo(path)
+	if err != nil {
+		return err
+	}
+
+	name, err := validateBranchName(top, branch)
+	if err != nil {
+		return err
+	}
+
+	if curOut, err := runGit(context.Background(), top, "symbolic-ref", "--short", "HEAD"); err == nil {
+		if strings.TrimSpace(string(curOut)) == name {
+			return errors.New("cannot delete the currently checked-out branch")
+		}
+	}
+
+	flag := "-d"
+	if force {
+		flag = "-D"
+	}
+	_, err = runGit(context.Background(), top, "branch", flag, "--", name)
+	return err
 }
