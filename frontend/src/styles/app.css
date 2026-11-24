@@ -65,12 +65,13 @@ textarea {
   flex-shrink: 0;
   background: var(--topbar-bg);
   user-select: none;
+  -webkit-font-smoothing: antialiased;
 }
 
 .titlebar-strip {
   height: 32px;
   min-height: 32px;
-  background: #2f363d;
+  background: var(--topbar-bg);
   border-bottom: 1px solid #1b1f24;
 }
 
@@ -1305,9 +1306,9 @@ textarea {
   min-height: 0;
   overflow: auto;
   font-family: var(--font-mono);
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size);
   font-weight: var(--font-weight-regular);
-  line-height: 18px;
+  line-height: 20px;
   font-variant-numeric: tabular-nums;
   tab-size: 4;
 }
@@ -1322,9 +1323,9 @@ textarea {
   background: var(--diff-hunk-bg);
   color: var(--diff-hunk-fg);
   padding: 1px 0;
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size);
   font-weight: var(--font-weight-regular);
-  line-height: 20px;
+  line-height: 22px;
   vertical-align: middle;
   border-top: 1px solid var(--border-subtle);
   border-bottom: 1px solid var(--border-subtle);
@@ -1351,7 +1352,7 @@ textarea {
 
 .diff-line-row td {
   vertical-align: top;
-  line-height: 18px;
+  line-height: 20px;
   padding: 0;
 }
 
@@ -1360,9 +1361,9 @@ textarea {
   min-width: 44px;
   padding: 0 8px 0 6px !important;
   text-align: right;
-  color: var(--text-muted);
-  font-size: var(--font-size-sm);
-  line-height: 18px;
+  color: var(--text-secondary);
+  font-size: var(--font-size);
+  line-height: 20px;
   font-variant-numeric: tabular-nums;
   user-select: none;
   border-right: 1px solid var(--border-subtle);
@@ -1371,17 +1372,17 @@ textarea {
 .diff-marker {
   width: 20px;
   min-width: 20px;
-  font-size: var(--font-size-sm);
-  line-height: 18px;
+  font-size: var(--font-size);
+  line-height: 20px;
   text-align: center;
   user-select: none;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 
 .diff-code {
   padding: 0 12px 0 4px !important;
-  font-size: var(--font-size-sm);
-  line-height: 18px;
+  font-size: var(--font-size);
+  line-height: 20px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--text-primary);

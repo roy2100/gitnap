@@ -11,12 +11,12 @@
   --font-weight-semibold: 600;
 
   /* Dark titlebar (GitHub Desktop style) */
-  --topbar-bg: #24292f;
+  --topbar-bg: #24292e;
   --topbar-hover: #32383f;
   --topbar-active: #3b434b;
   --topbar-border: #3a4149;
-  --topbar-text: #f0f6fc;
-  --topbar-muted: #9198a1;
+  --topbar-text: #ffffff;
+  --topbar-muted: #a8b1bc;
 
   /* Light workspace */
   --bg-primary: #ffffff;
@@ -26,12 +26,12 @@
   --bg-selected-muted: #eaeef2;
   --bg-hover: #f3f4f6;
 
-  --border-primary: #d0d7de;
-  --border-subtle: #e5e9f0;
+  --border-primary: #c5cdd5;
+  --border-subtle: #dfe5ec;
 
-  --text-primary: #1f2328;
-  --text-secondary: #59636e;
-  --text-muted: #6e7781;
+  --text-primary: #1b1f24;
+  --text-secondary: #424a53;
+  --text-muted: #57606a;
 
   --accent: #0969da;
   --accent-hover: #0860ca;
@@ -44,15 +44,15 @@
   /* Diff palette */
   --diff-add-bg: #e6ffec;
   --diff-add-gutter: #ccffd8;
-  --diff-add-inline: #abf2bc;
+  --diff-add-inline: #94e8a8;
 
   --diff-del-bg: #ffebe9;
   --diff-del-gutter: #ffd7d5;
-  --diff-del-inline: #ffcecb;
+  --diff-del-inline: #ffaba8;
 
   --diff-hunk-bg: #ddf4ff;
   --diff-hunk-gutter: #cce7ff;
-  --diff-hunk-fg: #57606a;
+  --diff-hunk-fg: #3c4652;
 
   --diff-empty-bg: #f6f8fa;
 

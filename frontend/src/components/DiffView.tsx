@@ -369,7 +369,7 @@ export function DiffView({
     // heights measured for a different file at the same index.
     getItemKey: (index) => `${displayScrollKey}|${viewMode}|${index}`,
     estimateSize: (index) =>
-      activeRows[index]?.kind === "hunk-header" ? 24 : 18,
+      activeRows[index]?.kind === "hunk-header" ? 26 : 20,
     overscan: 25,
   });
 
