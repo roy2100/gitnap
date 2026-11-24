@@ -1,10 +1,25 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { FileCode2, FileWarning, Settings } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ChevronDown,
+  ChevronUp,
+  FileCode2,
+  FileWarning,
+  Search,
+  Settings,
+  X,
+} from "lucide-react";
 import type {
   DiffHunk,
   DiffLine,
   DiffResult,
 } from "../../bindings/mygit/internal/git/models";
+import {
+  buildSearchRegex,
+  findLineMatches,
+  splitSpansByMatches,
+  type LineMatch,
+  type SearchSpan,
+} from "../lib/diffSearch";
 import {
   highlightDiffHunks,
   type HighlightedHunk,
@@ -85,7 +100,13 @@ function buildSplitRows(hunk: DiffHunk, highlighted?: HighlightedHunk): SplitRow
   return rows;
 }
 
-function renderSpans(spans: RenderedSpan[], lineType: string) {
+function renderSpans(
+  spans: RenderedSpan[],
+  lineType: string,
+  matches?: LineMatch[],
+  activeMatchIndex?: number,
+  attachAnchor = true
+) {
   if (
     spans.length === 0 ||
     (spans.length === 1 && spans[0].text === "")
@@ -93,7 +114,9 @@ function renderSpans(spans: RenderedSpan[], lineType: string) {
     return "\u200b";
   }
 
-  return spans.map((span, idx) => {
+  const finalSpans: SearchSpan[] = splitSpansByMatches(spans, matches);
+
+  return finalSpans.map((span, idx) => {
     const style: React.CSSProperties = {};
     if (span.color) {
       style.color = span.color;
@@ -102,14 +125,28 @@ function renderSpans(spans: RenderedSpan[], lineType: string) {
       if (span.fontStyle & 1) style.fontStyle = "italic";
       if (span.fontStyle & 2) style.fontWeight = 600;
     }
-    const cls = span.changed
-      ? lineType === "add"
-        ? "inline-changed-add"
-        : "inline-changed-del"
-      : undefined;
+    const classes: string[] = [];
+    if (span.changed) {
+      classes.push(lineType === "add" ? "inline-changed-add" : "inline-changed-del");
+    }
+    if (span.matchIndex !== undefined) {
+      classes.push("diff-search-match");
+      if (span.matchIndex === activeMatchIndex) {
+        classes.push("diff-search-match-active");
+      }
+    }
 
     return (
-      <span key={idx} className={cls} style={style}>
+      <span
+        key={idx}
+        className={classes.length > 0 ? classes.join(" ") : undefined}
+        style={style}
+        data-diff-match={
+          attachAnchor && span.isMatchStart && span.matchIndex !== undefined
+            ? span.matchIndex
+            : undefined
+        }
+      >
         {span.text}
       </span>
     );
@@ -129,8 +166,22 @@ export function DiffView({
   emptyDescription = "Select a changed file to inspect its diff.",
 }: DiffViewProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
   const [highlighted, setHighlighted] = useState<HighlightedHunk[] | null>(null);
   const settingsRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const diffScrollRef = useRef<HTMLDivElement>(null);
+
+  const hasSearchableDiff = Boolean(
+    !error &&
+      diff &&
+      !diff.isBinary &&
+      !diff.isTooLarge &&
+      diff.hunks &&
+      diff.hunks.length > 0
+  );
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -186,6 +237,156 @@ export function DiffView({
     }));
   }, [viewMode, diff, highlighted]);
 
+  const searchResult = useMemo(() => {
+    if (!searchOpen || !hasSearchableDiff || !diff?.hunks) {
+      return {
+        total: 0,
+        unified: null as LineMatch[][][] | null,
+        split: null as { left?: LineMatch[]; right?: LineMatch[] }[][] | null,
+      };
+    }
+
+    const regex = buildSearchRegex(searchQuery);
+    if (!regex) {
+      return {
+        total: 0,
+        unified: null as LineMatch[][][] | null,
+        split: null as { left?: LineMatch[]; right?: LineMatch[] }[][] | null,
+      };
+    }
+
+    let total = 0;
+
+    if (viewMode === "unified") {
+      const unified = diff.hunks.map((hunk) =>
+        (hunk.lines ?? []).map((line) => {
+          const m = findLineMatches(line.content, regex, total);
+          total += m.length;
+          return m;
+        })
+      );
+      return { total, unified, split: null };
+    }
+
+    const split = splitHunks.map(({ rows }) =>
+      rows.map((row) => {
+        if (row.kind === "context") {
+          const line = row.left?.line ?? row.right?.line;
+          const m = line ? findLineMatches(line.content, regex, total) : [];
+          total += m.length;
+          return { left: m, right: m };
+        }
+
+        let left: LineMatch[] | undefined;
+        if (row.left) {
+          left = findLineMatches(row.left.line.content, regex, total);
+          total += left.length;
+        }
+        let right: LineMatch[] | undefined;
+        if (row.right) {
+          right = findLineMatches(row.right.line.content, regex, total);
+          total += right.length;
+        }
+        return { left, right };
+      })
+    );
+    return { total, unified: null, split };
+  }, [searchOpen, searchQuery, hasSearchableDiff, diff, viewMode, splitHunks]);
+
+  useEffect(() => {
+    setActiveMatchIndex(0);
+  }, [diff, viewMode, searchQuery]);
+
+  const currentMatchIndex =
+    searchResult.total > 0 && activeMatchIndex < searchResult.total
+      ? activeMatchIndex
+      : 0;
+
+  useEffect(() => {
+    if (searchOpen && hasSearchableDiff) {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    }
+  }, [searchOpen, hasSearchableDiff]);
+
+  useEffect(() => {
+    if (
+      !searchOpen ||
+      !hasSearchableDiff ||
+      !searchQuery ||
+      searchResult.total === 0
+    ) {
+      return;
+    }
+    const container = diffScrollRef.current;
+    if (!container) return;
+    const target = container.querySelector<HTMLElement>(
+      `[data-diff-match="${currentMatchIndex}"]`
+    );
+    target?.scrollIntoView({ block: "center", inline: "nearest" });
+  }, [
+    searchOpen,
+    hasSearchableDiff,
+    searchQuery,
+    currentMatchIndex,
+    diff,
+    viewMode,
+    searchResult.total,
+  ]);
+
+  const goToNextMatch = useCallback(() => {
+    if (searchResult.total === 0) return;
+    setActiveMatchIndex((prev) => (prev + 1) % searchResult.total);
+  }, [searchResult.total]);
+
+  const goToPrevMatch = useCallback(() => {
+    if (searchResult.total === 0) return;
+    setActiveMatchIndex(
+      (prev) => (prev - 1 + searchResult.total) % searchResult.total
+    );
+  }, [searchResult.total]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+        if (!hasSearchableDiff || document.querySelector(".modal-backdrop")) {
+          return;
+        }
+        e.preventDefault();
+        setSettingsOpen(false);
+        setSearchOpen(true);
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+
+      if (!searchOpen || !hasSearchableDiff) return;
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "g") {
+        e.preventDefault();
+        if (e.shiftKey) {
+          goToPrevMatch();
+        } else {
+          goToNextMatch();
+        }
+        return;
+      }
+
+      if (
+        e.key === "Escape" &&
+        !settingsOpen &&
+        !document.querySelector(".modal-backdrop") &&
+        !document.querySelector(".repo-popover")
+      ) {
+        e.preventDefault();
+        setSearchOpen(false);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [searchOpen, hasSearchableDiff, settingsOpen, goToNextMatch, goToPrevMatch]);
+
   const pathDisplay = diff
     ? diff.oldPath && diff.oldPath !== diff.path
       ? `${diff.oldPath} → ${diff.path}`
@@ -218,6 +419,24 @@ export function DiffView({
               <span className="stat-del">-{diff.deletions}</span>
             </span>
           )}
+
+          <button
+            type="button"
+            className={`icon-btn${searchOpen && hasSearchableDiff ? " active" : ""}`}
+            title="Find in diff (⌘F)"
+            aria-label="Find in diff"
+            disabled={!hasSearchableDiff}
+            onClick={() => {
+              if (searchOpen) {
+                setSearchOpen(false);
+              } else {
+                setSettingsOpen(false);
+                setSearchOpen(true);
+              }
+            }}
+          >
+            <Search size={14} />
+          </button>
 
           <button
             type="button"
@@ -267,92 +486,168 @@ export function DiffView({
         </div>
       </div>
 
-      {error ? (
-        <div className="center-state">
-          <FileWarning size={28} color="var(--danger-fg)" />
-          <h3 className="center-state-title">Failed to load diff</h3>
-          <p className="center-state-desc">{error}</p>
-        </div>
-      ) : loading && !diff ? (
-        <div className="center-state">
-          <p className="center-state-desc">Loading diff...</p>
-        </div>
-      ) : !diff ? (
-        <div className="center-state">
-          <FileCode2 size={28} color="var(--text-muted)" />
-          <h3 className="center-state-title">{emptyTitle}</h3>
-          <p className="center-state-desc">{emptyDescription}</p>
-        </div>
-      ) : diff.isBinary ? (
-        <div className="center-state">
-          <FileCode2 size={28} color="var(--text-muted)" />
-          <h3 className="center-state-title">Binary file</h3>
-          <p className="center-state-desc">
-            {diff.message || "Binary file cannot be displayed as text."}
-          </p>
-        </div>
-      ) : diff.isTooLarge ? (
-        <div className="center-state">
-          <FileWarning size={28} color="var(--warning-fg)" />
-          <h3 className="center-state-title">Large diff hidden</h3>
-          <p className="center-state-desc">
-            {diff.message || "This diff is too large to render automatically."}
-          </p>
-          <button type="button" className="btn" onClick={onForceLoad}>
-            Load anyway
-          </button>
-        </div>
-      ) : !diff.hunks || diff.hunks.length === 0 ? (
-        <div className="center-state">
-          <FileCode2 size={28} color="var(--text-muted)" />
-          <h3 className="center-state-title">No textual diff</h3>
-          <p className="center-state-desc">
-            {diff.message || "This file has no textual changes to display."}
-          </p>
-        </div>
-      ) : viewMode === "unified" ? (
-        <div className="diff-scroll">
-          <table className="diff-table">
-            <colgroup>
-              <col style={{ width: "44px" }} />
-              <col style={{ width: "44px" }} />
-              <col style={{ width: "20px" }} />
-              <col />
-            </colgroup>
-            <tbody>
-              {diff.hunks.map((hunk, hunkIdx) => (
-                <FragmentHunkUnified
-                  key={`${hunk.header}-${hunkIdx}`}
-                  hunk={hunk}
-                  highlighted={highlighted?.[hunkIdx]}
-                />
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <div className="diff-scroll">
-          <table className="diff-table diff-table-split">
-            <colgroup>
-              <col style={{ width: "44px" }} />
-              <col style={{ width: "20px" }} />
-              <col style={{ width: "50%" }} />
-              <col style={{ width: "44px" }} />
-              <col style={{ width: "20px" }} />
-              <col style={{ width: "50%" }} />
-            </colgroup>
-            <tbody>
-              {splitHunks.map(({ hunk, rows }, hunkIdx) => (
-                <FragmentHunkSplit
-                  key={`${hunk.header}-${hunkIdx}`}
-                  hunk={hunk}
-                  rows={rows}
-                />
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <div className="diff-body">
+        {searchOpen && hasSearchableDiff && (
+          <div className="diff-search-box" role="search" aria-label="Find in diff">
+            <input
+              ref={searchInputRef}
+              type="text"
+              className="diff-search-input"
+              placeholder="Find in diff..."
+              aria-label="Find in diff"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  if (e.shiftKey) {
+                    goToPrevMatch();
+                  } else {
+                    goToNextMatch();
+                  }
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setSearchOpen(false);
+                }
+              }}
+            />
+
+            {searchQuery.length > 0 && (
+              <span
+                className={`diff-search-count${searchResult.total === 0 ? " no-matches" : ""}`}
+              >
+                {searchResult.total > 0 ? currentMatchIndex + 1 : 0} /{" "}
+                {searchResult.total}
+              </span>
+            )}
+
+            <button
+              type="button"
+              className="icon-btn diff-search-btn"
+              title="Previous match (⇧Enter)"
+              aria-label="Previous match"
+              disabled={searchResult.total === 0}
+              onClick={goToPrevMatch}
+            >
+              <ChevronUp size={14} />
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn diff-search-btn"
+              title="Next match (Enter)"
+              aria-label="Next match"
+              disabled={searchResult.total === 0}
+              onClick={goToNextMatch}
+            >
+              <ChevronDown size={14} />
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn diff-search-btn"
+              title="Close search (Esc)"
+              aria-label="Close search"
+              onClick={() => setSearchOpen(false)}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
+        {error ? (
+          <div className="center-state">
+            <FileWarning size={28} color="var(--danger-fg)" />
+            <h3 className="center-state-title">Failed to load diff</h3>
+            <p className="center-state-desc">{error}</p>
+          </div>
+        ) : loading && !diff ? (
+          <div className="center-state">
+            <p className="center-state-desc">Loading diff...</p>
+          </div>
+        ) : !diff ? (
+          <div className="center-state">
+            <FileCode2 size={28} color="var(--text-muted)" />
+            <h3 className="center-state-title">{emptyTitle}</h3>
+            <p className="center-state-desc">{emptyDescription}</p>
+          </div>
+        ) : diff.isBinary ? (
+          <div className="center-state">
+            <FileCode2 size={28} color="var(--text-muted)" />
+            <h3 className="center-state-title">Binary file</h3>
+            <p className="center-state-desc">
+              {diff.message || "Binary file cannot be displayed as text."}
+            </p>
+          </div>
+        ) : diff.isTooLarge ? (
+          <div className="center-state">
+            <FileWarning size={28} color="var(--warning-fg)" />
+            <h3 className="center-state-title">Large diff hidden</h3>
+            <p className="center-state-desc">
+              {diff.message || "This diff is too large to render automatically."}
+            </p>
+            <button type="button" className="btn" onClick={onForceLoad}>
+              Load anyway
+            </button>
+          </div>
+        ) : !diff.hunks || diff.hunks.length === 0 ? (
+          <div className="center-state">
+            <FileCode2 size={28} color="var(--text-muted)" />
+            <h3 className="center-state-title">No textual diff</h3>
+            <p className="center-state-desc">
+              {diff.message || "This file has no textual changes to display."}
+            </p>
+          </div>
+        ) : viewMode === "unified" ? (
+          <div className="diff-scroll" ref={diffScrollRef}>
+            <table className="diff-table">
+              <colgroup>
+                <col style={{ width: "44px" }} />
+                <col style={{ width: "44px" }} />
+                <col style={{ width: "20px" }} />
+                <col />
+              </colgroup>
+              <tbody>
+                {diff.hunks.map((hunk, hunkIdx) => (
+                  <FragmentHunkUnified
+                    key={`${hunk.header}-${hunkIdx}`}
+                    hunk={hunk}
+                    highlighted={highlighted?.[hunkIdx]}
+                    hunkMatches={searchResult.unified?.[hunkIdx]}
+                    activeMatchIndex={currentMatchIndex}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="diff-scroll" ref={diffScrollRef}>
+            <table className="diff-table diff-table-split">
+              <colgroup>
+                <col style={{ width: "44px" }} />
+                <col style={{ width: "20px" }} />
+                <col style={{ width: "50%" }} />
+                <col style={{ width: "44px" }} />
+                <col style={{ width: "20px" }} />
+                <col style={{ width: "50%" }} />
+              </colgroup>
+              <tbody>
+                {splitHunks.map(({ hunk, rows }, hunkIdx) => (
+                  <FragmentHunkSplit
+                    key={`${hunk.header}-${hunkIdx}`}
+                    hunk={hunk}
+                    rows={rows}
+                    hunkMatches={searchResult.split?.[hunkIdx]}
+                    activeMatchIndex={currentMatchIndex}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -360,9 +655,13 @@ export function DiffView({
 function FragmentHunkUnified({
   hunk,
   highlighted,
+  hunkMatches,
+  activeMatchIndex,
 }: {
   hunk: DiffHunk;
   highlighted?: HighlightedHunk;
+  hunkMatches?: LineMatch[][];
+  activeMatchIndex: number;
 }) {
   const lines = hunk.lines ?? [];
   return (
@@ -400,7 +699,9 @@ function FragmentHunkUnified({
               {line.newLine > 0 ? line.newLine : ""}
             </td>
             <td className="diff-marker">{marker}</td>
-            <td className="diff-code">{renderSpans(spans, line.type)}</td>
+            <td className="diff-code">
+              {renderSpans(spans, line.type, hunkMatches?.[idx], activeMatchIndex)}
+            </td>
           </tr>
         );
       })}
@@ -411,9 +712,13 @@ function FragmentHunkUnified({
 function FragmentHunkSplit({
   hunk,
   rows,
+  hunkMatches,
+  activeMatchIndex,
 }: {
   hunk: DiffHunk;
   rows: SplitRow[];
+  hunkMatches?: { left?: LineMatch[]; right?: LineMatch[] }[];
+  activeMatchIndex: number;
 }) {
   return (
     <>
@@ -427,6 +732,7 @@ function FragmentHunkSplit({
       {rows.map((row, idx) => {
         const left = row.left;
         const right = row.right;
+        const rowMatches = hunkMatches?.[idx];
         const leftClass = !left
           ? "diff-line-empty"
           : left.line.type === "del"
@@ -447,7 +753,14 @@ function FragmentHunkSplit({
               {left ? (left.line.type === "del" ? "-" : " ") : ""}
             </td>
             <td className={`diff-code ${leftClass}`}>
-              {left ? renderSpans(left.spans, left.line.type) : "\u200b"}
+              {left
+                ? renderSpans(
+                    left.spans,
+                    left.line.type,
+                    rowMatches?.left,
+                    activeMatchIndex
+                  )
+                : "\u200b"}
             </td>
 
             <td className={`diff-gutter diff-split-divider ${rightClass}`}>
@@ -457,7 +770,15 @@ function FragmentHunkSplit({
               {right ? (right.line.type === "add" ? "+" : " ") : ""}
             </td>
             <td className={`diff-code ${rightClass}`}>
-              {right ? renderSpans(right.spans, right.line.type) : "\u200b"}
+              {right
+                ? renderSpans(
+                    right.spans,
+                    right.line.type,
+                    rowMatches?.right,
+                    activeMatchIndex,
+                    row.kind !== "context"
+                  )
+                : "\u200b"}
             </td>
           </tr>
         );

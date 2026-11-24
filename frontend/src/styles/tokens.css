@@ -56,6 +56,9 @@
 
   --diff-empty-bg: #f6f8fa;
 
+  --diff-search-match-bg: #ffea7f;
+  --diff-search-active-bg: #9ccaff;
+
   --shadow-popover: 0 8px 24px rgba(31, 35, 40, 0.14), 0 0 0 1px rgba(31, 35, 40, 0.08);
   --shadow-modal: 0 16px 48px rgba(31, 35, 40, 0.24), 0 0 0 1px rgba(31, 35, 40, 0.1);
 }
