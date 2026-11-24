@@ -9,6 +9,8 @@ export interface Config {
     "activeRepo": string;
     "diffViewMode"?: string;
     "ignoreWhitespace"?: boolean;
+    "windowWidth"?: number;
+    "windowHeight"?: number;
 }
 
 /**

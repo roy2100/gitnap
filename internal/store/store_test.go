@@ -153,3 +153,82 @@ func TestStoreDiffPreferences(t *testing.T) {
 		}
 	}
 }
+
+func TestStoreWindowSize(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	s := NewStore(cfgPath)
+
+	// Default config starts with zero window dimensions.
+	cfg, err := s.Load()
+	if err != nil {
+		t.Fatalf("Load() initial failed: %v", err)
+	}
+	if cfg.WindowWidth != 0 || cfg.WindowHeight != 0 {
+		t.Fatalf("expected zero initial window dimensions, got %+v", cfg)
+	}
+
+	// SetWindowSize persists valid dimensions.
+	cfg, err = s.SetWindowSize(1440, 900)
+	if err != nil {
+		t.Fatalf("SetWindowSize failed: %v", err)
+	}
+	if cfg.WindowWidth != 1440 || cfg.WindowHeight != 900 {
+		t.Fatalf("unexpected window dimensions returned: %+v", cfg)
+	}
+
+	reloaded, err := s.Load()
+	if err != nil {
+		t.Fatalf("Load() after SetWindowSize failed: %v", err)
+	}
+	if reloaded.WindowWidth != 1440 || reloaded.WindowHeight != 900 {
+		t.Fatalf("expected persisted window dimensions 1440x900, got %+v", reloaded)
+	}
+
+	// Repeating the same dimensions succeeds cleanly.
+	cfg, err = s.SetWindowSize(1440, 900)
+	if err != nil {
+		t.Fatalf("SetWindowSize repeat failed: %v", err)
+	}
+	if cfg.WindowWidth != 1440 || cfg.WindowHeight != 900 {
+		t.Fatalf("unexpected dimensions on repeat: %+v", cfg)
+	}
+
+	// Invalid dimensions return an error and keep persisted dimensions intact.
+	for _, invalid := range [][2]int{{0, 800}, {1200, 0}, {-100, 600}} {
+		if _, err := s.SetWindowSize(invalid[0], invalid[1]); err == nil {
+			t.Fatalf("expected error for invalid dimensions %dx%d", invalid[0], invalid[1])
+		}
+	}
+	afterInvalid, err := s.Load()
+	if err != nil {
+		t.Fatalf("Load() after invalid SetWindowSize failed: %v", err)
+	}
+	if afterInvalid.WindowWidth != 1440 || afterInvalid.WindowHeight != 900 {
+		t.Fatalf("expected invalid SetWindowSize not to overwrite 1440x900, got %+v", afterInvalid)
+	}
+
+	// Subsequent repo and diff preference mutations preserve window dimensions.
+	if _, err := s.AddRepo("/tmp/repo-a", "repo-a"); err != nil {
+		t.Fatalf("AddRepo failed: %v", err)
+	}
+	if _, err := s.AddRepo("/tmp/repo-b", "repo-b"); err != nil {
+		t.Fatalf("AddRepo second failed: %v", err)
+	}
+	if _, err := s.SetActiveRepo("/tmp/repo-a"); err != nil {
+		t.Fatalf("SetActiveRepo failed: %v", err)
+	}
+	if _, err := s.RemoveRepo("/tmp/repo-b"); err != nil {
+		t.Fatalf("RemoveRepo failed: %v", err)
+	}
+	if _, err := s.SetDiffPreferences("split", true); err != nil {
+		t.Fatalf("SetDiffPreferences failed: %v", err)
+	}
+
+	afterMutations, err := s.Load()
+	if err != nil {
+		t.Fatalf("Load() after mutations failed: %v", err)
+	}
+	if afterMutations.WindowWidth != 1440 || afterMutations.WindowHeight != 900 {
+		t.Fatalf("expected mutations to preserve 1440x900, got %+v", afterMutations)
+	}
+}

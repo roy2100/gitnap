@@ -23,6 +23,8 @@ type Config struct {
 	ActiveRepo       string      `json:"activeRepo"`
 	DiffViewMode     string      `json:"diffViewMode,omitempty"`
 	IgnoreWhitespace bool        `json:"ignoreWhitespace,omitempty"`
+	WindowWidth      int         `json:"windowWidth,omitempty"`
+	WindowHeight     int         `json:"windowHeight,omitempty"`
 }
 
 // Store persists Config atomically to a JSON file on disk.
@@ -244,6 +246,33 @@ func (s *Store) SetDiffPreferences(viewMode string, ignoreWhitespace bool) (Conf
 
 	cfg.DiffViewMode = viewMode
 	cfg.IgnoreWhitespace = ignoreWhitespace
+
+	if err := s.saveUnlocked(cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+// SetWindowSize persists the window dimensions when valid and changed.
+func (s *Store) SetWindowSize(width, height int) (Config, error) {
+	if width <= 0 || height <= 0 {
+		return Config{}, fmt.Errorf("invalid window size: %dx%d", width, height)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	cfg, err := s.loadUnlocked()
+	if err != nil {
+		return Config{}, err
+	}
+
+	if cfg.WindowWidth == width && cfg.WindowHeight == height {
+		return cfg, nil
+	}
+
+	cfg.WindowWidth = width
+	cfg.WindowHeight = height
 
 	if err := s.saveUnlocked(cfg); err != nil {
 		return Config{}, err
