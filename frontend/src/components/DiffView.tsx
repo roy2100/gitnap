@@ -313,6 +313,12 @@ export function DiffView({
       ) : viewMode === "unified" ? (
         <div className="diff-scroll">
           <table className="diff-table">
+            <colgroup>
+              <col style={{ width: "44px" }} />
+              <col style={{ width: "44px" }} />
+              <col style={{ width: "20px" }} />
+              <col />
+            </colgroup>
             <tbody>
               {diff.hunks.map((hunk, hunkIdx) => (
                 <FragmentHunkUnified

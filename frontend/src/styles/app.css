@@ -1009,19 +1009,9 @@ input {
 }
 
 .diff-table {
-  min-width: 100%;
-  width: max-content;
-  border-collapse: collapse;
-}
-
-.diff-table.diff-table-split {
   width: 100%;
   table-layout: fixed;
-}
-
-.diff-table-split .diff-code {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  border-collapse: collapse;
 }
 
 .diff-hunk-row td {
@@ -1051,10 +1041,12 @@ input {
 
 .diff-hunk-row td.diff-hunk-code {
   padding: 1px 12px 1px 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .diff-line-row td {
-  vertical-align: baseline;
+  vertical-align: top;
   line-height: 18px;
   padding: 0;
 }
@@ -1086,8 +1078,8 @@ input {
   padding: 0 12px 0 4px !important;
   font-size: var(--font-size-sm);
   line-height: 18px;
-  white-space: pre;
-  overflow-wrap: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: var(--text-primary);
   cursor: text;
   user-select: text;
