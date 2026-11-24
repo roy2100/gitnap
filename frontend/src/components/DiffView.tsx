@@ -178,6 +178,8 @@ export function DiffView({
   const effectiveScrollKey =
     scrollResetKey ?? `${diff?.oldPath ?? ""}:${diff?.path ?? ""}`;
   const lastScrollKeyRef = useRef(effectiveScrollKey);
+  const prevDiffRef = useRef(diff);
+  const pendingScrollResetRef = useRef(false);
 
   const hasSearchableDiff = Boolean(
     !error &&
@@ -315,14 +317,23 @@ export function DiffView({
   }, [searchOpen, hasSearchableDiff]);
 
   useLayoutEffect(() => {
-    const container = diffScrollRef.current;
-    if (!container) return;
     if (lastScrollKeyRef.current !== effectiveScrollKey) {
-      container.scrollTop = 0;
-      container.scrollLeft = 0;
       lastScrollKeyRef.current = effectiveScrollKey;
+      pendingScrollResetRef.current = true;
     }
-  }, [effectiveScrollKey, diff, viewMode]);
+
+    if (diff !== prevDiffRef.current) {
+      prevDiffRef.current = diff;
+      if (pendingScrollResetRef.current) {
+        const container = diffScrollRef.current;
+        if (container) {
+          container.scrollTop = 0;
+          container.scrollLeft = 0;
+        }
+        pendingScrollResetRef.current = false;
+      }
+    }
+  }, [effectiveScrollKey, diff]);
 
   useEffect(() => {
     if (
