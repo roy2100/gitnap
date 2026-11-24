@@ -168,7 +168,7 @@ func main() {
 		MinWidth:  minWindowWidth,
 		MinHeight: minWindowHeight,
 		Mac: application.MacWindow{
-			InvisibleTitleBarHeight: 28,
+			InvisibleTitleBarHeight: 32,
 			TitleBar:                application.MacTitleBarHidden,
 		},
 		BackgroundColour: application.NewRGB(255, 255, 255),
