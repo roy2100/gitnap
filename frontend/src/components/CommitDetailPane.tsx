@@ -31,6 +31,20 @@ export function commitFileKey(file: CommitFile): string {
   return `${file.status}:${file.oldPath ?? ""}:${file.path}`;
 }
 
+function authorHue(name: string): number {
+  let h = 0;
+  for (const ch of name) {
+    h = (h * 31 + (ch.codePointAt(0) ?? 0)) % 360;
+  }
+  return h;
+}
+
+function authorInitials(name: string): string {
+  const parts = name.split(/[\s,_-]+/).filter(Boolean).slice(0, 2);
+  const text = parts.map((p) => p[0] ?? "").join("").toUpperCase();
+  return text || "?";
+}
+
 export function CommitDetailPane({
   detail,
   detailLoading,
@@ -155,6 +169,20 @@ export function CommitDetailPane({
 
         <div className="commit-header-meta">
           <div className="commit-meta-left">
+            <span
+              className="commit-avatar"
+              title={
+                detail.email
+                  ? `${detail.author} <${detail.email}>`
+                  : detail.author
+              }
+              style={{
+                backgroundColor: `hsl(${authorHue(detail.author)} 45% 45%)`,
+              }}
+              aria-hidden="true"
+            >
+              {authorInitials(detail.author)}
+            </span>
             <span className="commit-author" title={detail.email}>
               {detail.author}
             </span>
@@ -164,12 +192,13 @@ export function CommitDetailPane({
               onClick={handleCopyHash}
               title={`Copy full SHA: ${detail.hash}`}
             >
+              <GitCommitHorizontal size={12} aria-hidden="true" />
+              <span>{copied ? "Copied" : detail.shortHash}</span>
               {copied ? (
                 <Check size={12} color="var(--success-fg)" />
               ) : (
                 <Copy size={12} />
               )}
-              <span>{copied ? "Copied" : detail.shortHash}</span>
             </button>
             {formattedDate && <span>{formattedDate}</span>}
           </div>
