@@ -46,6 +46,94 @@ func runGitNetwork(ctx context.Context, repoPath string, args ...string) ([]byte
 	return runGitWithTimeout(ctx, repoPath, networkGitTimeout, []string{"GIT_TERMINAL_PROMPT=0"}, args...)
 }
 
+// runGitBounded streams git stdout and stops as soon as byte or line limits
+// are exceeded, killing the child process. The truncated output is returned
+// with a nil error so ParseUnifiedDiff immediately reports IsTooLarge
+// without ever buffering a multi-MB diff. Binary header markers short-circuit
+// even earlier since binary diffs need no further output.
+func runGitBounded(ctx context.Context, repoPath string, maxBytes, maxLines int, args ...string) ([]byte, error) {
+	if ctx == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), defaultGitTimeout)
+		defer cancel()
+	}
+
+	fullArgs := make([]string, 0, len(args)+5)
+	if repoPath != "" {
+		fullArgs = append(fullArgs, "-C", repoPath)
+	}
+	fullArgs = append(fullArgs, "-c", "core.quotepath=false", "--literal-pathspecs")
+	fullArgs = append(fullArgs, args...)
+
+	cmd := exec.CommandContext(ctx, "git", fullArgs...)
+	env := append(os.Environ(),
+		"GIT_OPTIONAL_LOCKS=0",
+		"LC_ALL=C",
+		"GIT_PAGER=cat",
+	)
+	cmd.Env = env
+
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, &GitError{Args: args, ExitCode: -1, Stderr: stderr.String(), Err: err}
+	}
+
+	var out bytes.Buffer
+	newlines := 0
+	chunk := make([]byte, 32*1024)
+	for {
+		n, readErr := stdout.Read(chunk)
+		if n > 0 {
+			out.Write(chunk[:n])
+			newlines += bytes.Count(chunk[:n], []byte{'\n'})
+			// Binary diffs need no further output once the marker is visible.
+			if out.Len() >= len("Binary files ") && out.Len() < 16384 &&
+				(bytes.Contains(out.Bytes(), []byte("Binary files ")) ||
+					bytes.Contains(out.Bytes(), []byte("GIT binary patch"))) {
+				_ = cmd.Process.Kill()
+				break
+			}
+			if out.Len() > maxBytes || newlines > maxLines {
+				_ = cmd.Process.Kill()
+				break
+			}
+		}
+		if readErr != nil {
+			break
+		}
+	}
+
+	waitErr := cmd.Wait()
+	data := out.Bytes()
+	if out.Len() > maxBytes || newlines > maxLines ||
+		bytes.Contains(data, []byte("Binary files ")) ||
+		bytes.Contains(data, []byte("GIT binary patch")) {
+		// Truncated or binary-short-circuited output is not an error: the
+		// caller maps it to IsTooLarge / IsBinary without parsing.
+		return data, nil
+	}
+	if waitErr != nil {
+		exitCode := -1
+		var exitErr *exec.ExitError
+		if errors.As(waitErr, &exitErr) {
+			exitCode = exitErr.ExitCode()
+		}
+		return data, &GitError{
+			Args:     args,
+			ExitCode: exitCode,
+			Stderr:   stderr.String(),
+			Err:      waitErr,
+		}
+	}
+	return data, nil
+}
+
 func runGitWithTimeout(ctx context.Context, repoPath string, timeout time.Duration, extraEnv []string, args ...string) ([]byte, error) {
 	if ctx == nil {
 		var cancel context.CancelFunc

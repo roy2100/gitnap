@@ -18,10 +18,30 @@ import { DeleteBranchModal } from "./components/DeleteBranchModal";
 import { DiffView, type DiffViewMode } from "./components/DiffView";
 import { Sidebar, changeFileKey, type SidebarTab } from "./components/Sidebar";
 import { TopBar, type SyncAction } from "./components/TopBar";
+import { LRUCache } from "./lib/lruCache";
 
 const COMMIT_PAGE_SIZE = 100;
 const DEFAULT_SIDEBAR_WIDTH = 280;
 const DEFAULT_FILES_PANE_WIDTH = 260;
+
+// Commit data is immutable by SHA, so back/forward switching never refetches.
+const commitDetailCache = new LRUCache<CommitDetail>(64);
+const commitFileDiffCache = new LRUCache<DiffResult>(128);
+
+function commitDetailKey(repoPath: string, hash: string): string {
+  return `${repoPath}\0${hash}`;
+}
+
+function commitDiffKey(
+  repoPath: string,
+  hash: string,
+  filePath: string,
+  oldPath: string,
+  ignoreWhitespace: boolean,
+  forceLoad: boolean
+): string {
+  return `${repoPath}\0${hash}\0${filePath}\0${oldPath}\0${ignoreWhitespace ? "w" : ""}\0${forceLoad ? "force" : ""}`;
+}
 
 function readSavedWidth(key: string, fallback: number, min: number, max: number): number {
   try {
@@ -226,6 +246,23 @@ export function App() {
         return;
       }
 
+      const cacheKey = commitDiffKey(
+        repoPath,
+        hash,
+        file.path,
+        file.oldPath ?? "",
+        hideWs,
+        force
+      );
+      const cached = commitFileDiffCache.get(cacheKey);
+      if (cached) {
+        if (seq !== diffSeqRef.current) return;
+        setDiff(cached);
+        setDiffError("");
+        setDiffLoading(false);
+        return;
+      }
+
       setDiffLoading(true);
       setDiffError("");
       try {
@@ -238,6 +275,7 @@ export function App() {
           force
         );
         if (seq !== diffSeqRef.current) return;
+        commitFileDiffCache.set(cacheKey, res);
         setDiff(res);
       } catch (err) {
         if (seq !== diffSeqRef.current) return;
@@ -263,11 +301,30 @@ export function App() {
         return;
       }
 
+      const detailCacheKey = commitDetailKey(repoPath, hash);
+      const cachedDetail = commitDetailCache.get(detailCacheKey);
+      if (cachedDetail) {
+        if (seq !== detailSeqRef.current) return;
+        setCommitDetail(cachedDetail);
+        const cachedFiles = cachedDetail.files ?? [];
+        const cachedMatch =
+          (preferredFileKey &&
+            cachedFiles.find((f) => commitFileKey(f) === preferredFileKey)) ||
+          cachedFiles[0] ||
+          null;
+        setSelectedCommitFile(cachedMatch);
+        setDetailError("");
+        setDetailLoading(false);
+        setForceLoadDiff(false);
+        return;
+      }
+
       setDetailLoading(true);
       setDetailError("");
       try {
         const detail = await GitService.GetCommitDetail(repoPath, hash);
         if (seq !== detailSeqRef.current) return;
+        commitDetailCache.set(detailCacheKey, detail);
         setCommitDetail(detail);
         const files = detail.files ?? [];
         const match =
@@ -462,6 +519,10 @@ export function App() {
   }, [activeRepoPath, selectedCommitHash, loadCommitDetail]);
 
   // Fetch diff whenever active tab, selected file, whitespace option, or forceLoad changes.
+  // The commitDetail.hash guard kills the wasted GetCommitFileDiff that would
+  // otherwise fire with the new hash + the previous commit's file while the
+  // new commit detail is still loading.
+  const loadedCommitHash = commitDetail?.hash;
   useEffect(() => {
     if (!activeRepoPath) return;
     if (activeTab === "changes") {
@@ -472,6 +533,9 @@ export function App() {
         forceLoadDiff
       );
     } else {
+      if (!loadedCommitHash || loadedCommitHash !== selectedCommitHash) {
+        return;
+      }
       loadCommitDiff(
         activeRepoPath,
         selectedCommitHash,
@@ -486,6 +550,7 @@ export function App() {
     selectedChange,
     selectedCommitHash,
     selectedCommitFile,
+    loadedCommitHash,
     ignoreWhitespace,
     forceLoadDiff,
     loadWorkingDiff,
@@ -717,6 +782,10 @@ export function App() {
   };
 
   const handleRemoveRepo = async (repoPath: string) => {
+    // Drop cached entries for the removed repo; commit SHAs are otherwise immutable.
+    const repoPrefix = repoPath + String.fromCharCode(0);
+    commitDetailCache.invalidatePrefix(repoPrefix);
+    commitFileDiffCache.invalidatePrefix(repoPrefix);
     try {
       const cfg = await GitService.RemoveRepo(repoPath);
       const nextRepos = cfg.repos ?? [];
@@ -863,7 +932,13 @@ export function App() {
             onCommitFilterChange={setCommitFilter}
             selectedCommitHash={selectedCommitHash}
             onSelectCommit={(hash) => {
+              if (hash === selectedCommitHash) return;
               setForceLoadDiff(false);
+              // Drop the previous commit's file/diff immediately so neither
+              // lingers while the new commit detail loads.
+              setSelectedCommitFile(null);
+              setDiff(null);
+              setDiffError("");
               setSelectedCommitHash(hash);
             }}
             hasMoreCommits={hasMoreCommits}

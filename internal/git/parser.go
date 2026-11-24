@@ -12,11 +12,13 @@ import (
 )
 
 const (
-	MaxDiffBytes        = 2 * 1024 * 1024 // 2 MiB
-	MaxDiffLines        = 10000
-	maxInlineBlockLines = 40
-	maxInlineRunes      = 500
-	maxInlineTokens     = 200
+	MaxDiffBytes           = 2 * 1024 * 1024 // 2 MiB
+	MaxDiffLines           = 10000
+	maxInlineBlockLines    = 40
+	maxInlineRunes         = 500
+	maxInlineTokens        = 200
+	minInlineSimilarityPct = 45 // minimum Dice similarity % on non-whitespace runes
+	minInlineCommonNonWS   = 3  // minimum matched non-whitespace runes
 )
 
 // ParseStatusPorcelainZ parses `git status --porcelain=v1 -z -uall` output.
@@ -107,6 +109,29 @@ func ParseUnifiedDiff(raw []byte, path, oldPath, status string, forceLoad bool) 
 
 	lineCount := bytes.Count(raw, []byte{'\n'})
 	res.LineCount = lineCount
+
+	// Fast paths before allocating string(raw) + Split on multi-MB output.
+	// runGitBounded already truncates at these limits; this covers callers
+	// that still buffer the full output (e.g. forceLoad=false via runGit).
+	headerEnd := bytes.Index(raw, []byte("@@ "))
+	header := raw
+	if headerEnd >= 0 {
+		header = raw[:headerEnd]
+	} else if len(header) > 65536 {
+		header = header[:65536]
+	}
+	if bytes.Contains(header, []byte("Binary files ")) || bytes.Contains(header, []byte("GIT binary patch")) {
+		res.IsBinary = true
+		res.Message = "Binary file cannot be displayed as text."
+		res.Hunks = []DiffHunk{}
+		return res
+	}
+	if !forceLoad && (len(raw) > MaxDiffBytes || lineCount > MaxDiffLines) {
+		res.IsTooLarge = true
+		res.Message = fmt.Sprintf("Diff is too large to display automatically (%s, %d lines).", formatBytes(len(raw)), lineCount)
+		res.Hunks = []DiffHunk{}
+		return res
+	}
 
 	rawStr := string(raw)
 	lines := strings.Split(rawStr, "\n")
@@ -493,9 +518,11 @@ func computeLineSegments(oldLine, newLine string) ([]DiffSegment, []DiffSegment)
 	}
 
 	var oldSegs, newSegs []DiffSegment
+	commonNonWS := 0
 	i, j := 0, 0
 	for i < m && j < n {
 		if oldTokens[i] == newTokens[j] {
+			commonNonWS += countNonSpaceRunes(oldTokens[i])
 			oldSegs = appendSegment(oldSegs, oldTokens[i], false)
 			newSegs = appendSegment(newSegs, newTokens[j], false)
 			i++
@@ -517,7 +544,29 @@ func computeLineSegments(oldLine, newLine string) ([]DiffSegment, []DiffSegment)
 		j++
 	}
 
+	oldNonWS := countNonSpaceRunes(oldLine)
+	newNonWS := countNonSpaceRunes(newLine)
+	if oldNonWS == 0 || newNonWS == 0 || commonNonWS == 0 {
+		return nil, nil
+	}
+	if commonNonWS < minInlineCommonNonWS && !(oldNonWS == newNonWS && commonNonWS == oldNonWS) {
+		return nil, nil
+	}
+	if commonNonWS*200 < (oldNonWS+newNonWS)*minInlineSimilarityPct {
+		return nil, nil
+	}
+
 	return oldSegs, newSegs
+}
+
+func countNonSpaceRunes(s string) int {
+	n := 0
+	for _, r := range s {
+		if !unicode.IsSpace(r) {
+			n++
+		}
+	}
+	return n
 }
 
 func appendSegment(segs []DiffSegment, text string, changed bool) []DiffSegment {

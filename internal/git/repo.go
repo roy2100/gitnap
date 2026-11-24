@@ -106,7 +106,13 @@ func GetWorkingFileDiff(path, filePath, oldPath, status string, ignoreWhitespace
 		args = append(args, filePath)
 	}
 
-	raw, err := runGit(context.Background(), path, args...)
+	var raw []byte
+	var err error
+	if forceLoad {
+		raw, err = runGit(context.Background(), path, args...)
+	} else {
+		raw, err = runGitBounded(context.Background(), path, MaxDiffBytes, MaxDiffLines, args...)
+	}
 	if err != nil {
 		return DiffResult{}, err
 	}
@@ -188,14 +194,24 @@ func parseCommitLog(out []byte) []CommitSummary {
 }
 
 // GetCommitDetail returns commit metadata and changed files with +/- stats.
+// It uses a single `git show` process with `--raw --numstat -z` so rename
+// detection (`-M`) runs once instead of twice.
 func GetCommitDetail(path, hash string) (CommitDetail, error) {
-	metaOut, err := runGit(context.Background(), path,
-		"show", "--no-patch", "--format=%H%x1f%h%x1f%s%x1f%b%x1f%an%x1f%ae%x1f%aI", hash)
+	out, err := runGit(context.Background(), path,
+		"show", "--first-parent", "-m",
+		"--format=%H%x1f%h%x1f%s%x1f%b%x1f%an%x1f%ae%x1f%aI%x1e",
+		"--raw", "--numstat", "--root", "-M", "-z", hash)
 	if err != nil {
 		return CommitDetail{}, err
 	}
 
-	fields := strings.Split(strings.TrimSuffix(string(metaOut), "\n"), "\x1f")
+	// Metadata precedes the first \x1e; everything after is NUL-delimited
+	// --raw / --numstat entries.
+	rsIdx := bytes.IndexByte(out, 0x1e)
+	if rsIdx < 0 {
+		return CommitDetail{}, fmt.Errorf("unexpected commit metadata format for %s", hash)
+	}
+	fields := strings.Split(string(out[:rsIdx]), "\x1f")
 	if len(fields) < 7 {
 		return CommitDetail{}, fmt.Errorf("unexpected commit metadata format for %s", hash)
 	}
@@ -211,36 +227,28 @@ func GetCommitDetail(path, hash string) (CommitDetail, error) {
 		Files:     []CommitFile{},
 	}
 
-	nameStatusOut, err := runGit(context.Background(), path,
-		"diff-tree", "--no-commit-id", "--name-status", "-r", "-m", "--first-parent", "--root", "-M", "-z", hash)
-	if err != nil {
-		return CommitDetail{}, err
-	}
-
-	numstatOut, err := runGit(context.Background(), path,
-		"diff-tree", "--no-commit-id", "--numstat", "-r", "-m", "--first-parent", "--root", "-M", "-z", hash)
-	if err != nil {
-		return CommitDetail{}, err
-	}
-
-	stats := parseNumstatZ(numstatOut)
-	files := parseNameStatusZ(nameStatusOut)
-	for i := range files {
-		if st, ok := stats[files[i].Path]; ok {
-			files[i].Additions = st.additions
-			files[i].Deletions = st.deletions
-			files[i].IsBinary = st.isBinary
+	rawFiles, stats := parseShowRawNumstatZ(out[rsIdx+1:])
+	for i := range rawFiles {
+		if st, ok := stats[rawFiles[i].Path]; ok {
+			rawFiles[i].Additions = st.additions
+			rawFiles[i].Deletions = st.deletions
+			rawFiles[i].IsBinary = st.isBinary
 			detail.Additions += st.additions
 			detail.Deletions += st.deletions
 		}
 	}
-	detail.Files = files
+	detail.Files = rawFiles
 	return detail, nil
 }
 
 // GetCommitFileDiff returns the parsed diff for a single file in a commit.
 func GetCommitFileDiff(path, hash, filePath, oldPath string, ignoreWhitespace, forceLoad bool) (DiffResult, error) {
-	args := []string{"show", "--first-parent", "-m", "--format=", "--unified=3", "--no-color", "-M"}
+	args := []string{"show", "--first-parent", "-m", "--format=", "--unified=3", "--no-color"}
+	// Rename detection only helps when the caller knows an old path; skip -M
+	// otherwise to avoid paying for similarity analysis on every file.
+	if oldPath != "" && oldPath != filePath {
+		args = append(args, "-M")
+	}
 	if ignoreWhitespace {
 		args = append(args, "-w")
 	}
@@ -251,7 +259,13 @@ func GetCommitFileDiff(path, hash, filePath, oldPath string, ignoreWhitespace, f
 		args = append(args, filePath)
 	}
 
-	raw, err := runGit(context.Background(), path, args...)
+	var raw []byte
+	var err error
+	if forceLoad {
+		raw, err = runGit(context.Background(), path, args...)
+	} else {
+		raw, err = runGitBounded(context.Background(), path, MaxDiffBytes, MaxDiffLines, args...)
+	}
 	if err != nil {
 		return DiffResult{}, err
 	}
@@ -269,74 +283,72 @@ type numstatEntry struct {
 	isBinary  bool
 }
 
-func parseNumstatZ(data []byte) map[string]numstatEntry {
-	res := make(map[string]numstatEntry)
+// parseShowRawNumstatZ parses the NUL-delimited tail of
+// `git show --raw --numstat -M -z` (everything after the %x1e metadata
+// separator). --raw entries look like ":<oldmode> <newmode> <oldsha> <newsha> <status>\0<path>\0"
+// (renames/copies consume two path tokens); --numstat entries look like
+// "<add>\t<del>\t<path>\0" (renames/copies have an empty third field
+// followed by oldPath/newPath tokens).
+func parseShowRawNumstatZ(data []byte) ([]CommitFile, map[string]numstatEntry) {
+	stats := make(map[string]numstatEntry)
+	files := []CommitFile{}
 	if len(data) == 0 {
-		return res
+		return files, stats
 	}
 
 	tokens := bytes.Split(data, []byte{0})
 	for i := 0; i < len(tokens); i++ {
-		tok := string(tokens[i])
+		tok := strings.TrimLeft(string(tokens[i]), "\n")
 		if tok == "" {
 			continue
 		}
-		parts := strings.SplitN(tok, "\t", 3)
-		if len(parts) < 3 {
+		if strings.HasPrefix(tok, ":") {
+			parts := strings.Split(tok, " ")
+			statusField := parts[len(parts)-1]
+			if statusField == "" {
+				continue
+			}
+			statusCode := string(statusField[0])
+			if (statusCode == "R" || statusCode == "C") && i+2 < len(tokens) {
+				oldPath := string(tokens[i+1])
+				newPath := string(tokens[i+2])
+				files = append(files, CommitFile{
+					Path:    newPath,
+					OldPath: oldPath,
+					Status:  statusCode,
+				})
+				i += 2
+			} else if i+1 < len(tokens) {
+				files = append(files, CommitFile{
+					Path:   string(tokens[i+1]),
+					Status: statusCode,
+				})
+				i++
+			}
 			continue
 		}
-
-		entry := numstatEntry{}
-		if parts[0] == "-" || parts[1] == "-" {
-			entry.isBinary = true
-		} else {
-			entry.additions, _ = strconv.Atoi(parts[0])
-			entry.deletions, _ = strconv.Atoi(parts[1])
-		}
-
-		path := parts[2]
-		// For renames/copies under -z, parts[2] is empty and the next two tokens are oldPath and newPath.
-		if path == "" && i+2 < len(tokens) {
-			path = string(tokens[i+2])
-			i += 2
-		}
-		if path != "" {
-			res[path] = entry
-		}
-	}
-	return res
-}
-
-func parseNameStatusZ(data []byte) []CommitFile {
-	if len(data) == 0 {
-		return []CommitFile{}
-	}
-
-	tokens := bytes.Split(data, []byte{0})
-	files := make([]CommitFile, 0, len(tokens)/2)
-	for i := 0; i < len(tokens); i++ {
-		statusTok := string(tokens[i])
-		if statusTok == "" {
-			continue
-		}
-		statusCode := string(statusTok[0])
-		if (statusCode == "R" || statusCode == "C") && i+2 < len(tokens) {
-			oldPath := string(tokens[i+1])
-			newPath := string(tokens[i+2])
-			files = append(files, CommitFile{
-				Path:    newPath,
-				OldPath: oldPath,
-				Status:  statusCode,
-			})
-			i += 2
-		} else if i+1 < len(tokens) {
-			path := string(tokens[i+1])
-			files = append(files, CommitFile{
-				Path:   path,
-				Status: statusCode,
-			})
-			i++
+		if strings.Contains(tok, "\t") {
+			parts := strings.SplitN(tok, "\t", 3)
+			if len(parts) < 3 {
+				continue
+			}
+			entry := numstatEntry{}
+			if parts[0] == "-" || parts[1] == "-" {
+				entry.isBinary = true
+			} else {
+				entry.additions, _ = strconv.Atoi(parts[0])
+				entry.deletions, _ = strconv.Atoi(parts[1])
+			}
+			path := parts[2]
+			// For renames/copies under -z, parts[2] is empty and the next two tokens are oldPath and newPath.
+			if path == "" && i+2 < len(tokens) {
+				path = string(tokens[i+2])
+				i += 2
+			}
+			if path != "" {
+				stats[path] = entry
+			}
 		}
 	}
-	return files
+	return files, stats
 }

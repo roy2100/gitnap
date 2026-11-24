@@ -127,6 +127,27 @@ func TestParseUnifiedDiffBinaryAndSizeGuard(t *testing.T) {
 	}
 }
 
+func TestParseUnifiedDiffBinaryMarkerOnlyInHeader(t *testing.T) {
+	// A text line mentioning "Binary files" inside a hunk must not flag binary.
+	raw := []byte("diff --git a/notes.txt b/notes.txt\n" +
+		"--- a/notes.txt\n+++ b/notes.txt\n" +
+		"@@ -1,1 +1,2 @@\n context\n+Binary files a and b differ in theory\n")
+	res := ParseUnifiedDiff(raw, "notes.txt", "", "M", false)
+	if res.IsBinary {
+		t.Fatalf("content mention of binary marker must not flag IsBinary: %+v", res)
+	}
+	if res.Additions != 1 {
+		t.Fatalf("expected +1, got %+v", res)
+	}
+
+	// Truncated bounded output containing only the binary header still flags binary.
+	truncated := []byte("diff --git a/logo.png b/logo.png\nBinary files a/logo.png and b/logo.png differ\n")
+	truncatedRes := ParseUnifiedDiff(truncated, "logo.png", "", "M", false)
+	if !truncatedRes.IsBinary {
+		t.Fatalf("expected IsBinary for truncated binary header, got %+v", truncatedRes)
+	}
+}
+
 func TestComputeLineSegmentsUTF8Invariant(t *testing.T) {
 	oldStr := `const msg = "你好，世界 v1";`
 	newStr := `const msg = "你好，Git v2";`
@@ -142,5 +163,49 @@ func TestComputeLineSegmentsUTF8Invariant(t *testing.T) {
 
 	if join(oldSegs) != oldStr || join(newSegs) != newStr {
 		t.Fatalf("UTF-8 segment invariant failed: %q / %q", join(oldSegs), join(newSegs))
+	}
+}
+
+func TestComputeLineSegmentsSkipsUnrelatedLines(t *testing.T) {
+	// Unrelated rewritten JSX/TSX lines that only share indentation or incidental punctuation
+	// must not produce noisy inline word-diff highlights.
+	unrelated := [][2]string{
+		{
+			`                <col style={{ width: "44px" }} />`,
+			`              style={{ height: ` + "`${diffVirtualizer.getTotalSize()}px`" + ` }}`,
+		},
+		{
+			`                    activeMatchIndex={currentMatchIndex}`,
+			`                      transform: ` + "`translateY(${virtualRow.start}px)`," + ``,
+		},
+		{
+			`    foo = bar()`,
+			`        baz = qux()`,
+		},
+	}
+	for _, pair := range unrelated {
+		oldSegs, newSegs := computeLineSegments(pair[0], pair[1])
+		if len(oldSegs) != 0 || len(newSegs) != 0 {
+			t.Errorf("expected no inline segments for unrelated lines:\n  old=%q -> %+v\n  new=%q -> %+v",
+				pair[0], oldSegs, pair[1], newSegs)
+		}
+	}
+
+	// Genuinely similar edited lines must still preserve inline segments.
+	similar := [][2]string{
+		{
+			`	fmt.Println("hello " + name)`,
+			`	fmt.Printf("hi %s!\n", name)`,
+		},
+		{
+			`const a = 1;`,
+			`const a = 2;`,
+		},
+	}
+	for _, pair := range similar {
+		oldSegs, newSegs := computeLineSegments(pair[0], pair[1])
+		if len(oldSegs) == 0 || len(newSegs) == 0 {
+			t.Errorf("expected inline segments for similar lines:\n  old=%q\n  new=%q", pair[0], pair[1])
+		}
 	}
 }

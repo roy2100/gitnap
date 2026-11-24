@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { Check, ChevronDown, ChevronUp, Copy, GitCommitHorizontal } from "lucide-react";
 import type {
   CommitDetail,
@@ -69,6 +70,14 @@ export function CommitDetailPane({
 }: CommitDetailPaneProps) {
   const [bodyExpanded, setBodyExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  // Virtualized changed-files list (fixed 30px rows like .file-row elsewhere).
+  const filesVirtualizer = useVirtualizer({
+    count: detail?.files?.length ?? 0,
+    getScrollElement: () => filesListRef.current,
+    estimateSize: () => 30,
+    overscan: 20,
+  });
 
   useEffect(() => {
     setBodyExpanded(false);
@@ -161,9 +170,7 @@ export function CommitDetailPane({
     if (next !== cur) {
       onSelectFile(files[next]);
     }
-    (
-      filesListRef.current?.children[next] as HTMLElement | undefined
-    )?.scrollIntoView({ block: "nearest" });
+    filesVirtualizer.scrollToIndex(next, { align: "auto" });
   };
 
   return (
@@ -256,38 +263,51 @@ export function CommitDetailPane({
             {files.length === 0 ? (
               <div className="sidebar-empty">No changed files</div>
             ) : (
-              files.map((file) => {
-                const key = commitFileKey(file);
-                const selected = key === selectedFileKey;
-                const { dir, base } = splitPath(file.path);
-                const statLabel = file.isBinary
-                  ? "binary"
-                  : `+${file.additions} -${file.deletions}`;
-                const title =
-                  file.oldPath && file.oldPath !== file.path
-                    ? `${file.oldPath} → ${file.path} (${statLabel})`
-                    : `${file.path} (${statLabel})`;
+              <div
+                style={{
+                  height: `${filesVirtualizer.getTotalSize()}px`,
+                  width: "100%",
+                  position: "relative",
+                }}
+              >
+                {filesVirtualizer.getVirtualItems().map((virtualRow) => {
+                  const file = files[virtualRow.index];
+                  const key = commitFileKey(file);
+                  const selected = key === selectedFileKey;
+                  const { dir, base } = splitPath(file.path);
+                  const statLabel = file.isBinary
+                    ? "binary"
+                    : `+${file.additions} -${file.deletions}`;
+                  const title =
+                    file.oldPath && file.oldPath !== file.path
+                      ? `${file.oldPath} → ${file.path} (${statLabel})`
+                      : `${file.path} (${statLabel})`;
 
-                return (
-                  <div
-                    key={key}
-                    role="option"
-                    aria-selected={selected}
-                    className={`file-row file-row-selectable${selected ? " selected" : ""}`}
-                    title={title}
-                    onClick={() => {
-                      filesListRef.current?.focus({ preventScroll: true });
-                      onSelectFile(file);
-                    }}
-                  >
-                    <div className="file-path-full">
-                      {dir && <span className="file-dir">{dir}</span>}
-                      <span className="file-basename">{base}</span>
+                  return (
+                    <div
+                      key={key}
+                      role="option"
+                      aria-selected={selected}
+                      className={`file-row file-row-selectable file-row-virtual${selected ? " selected" : ""}`}
+                      style={{
+                        height: `${virtualRow.size}px`,
+                        transform: `translateY(${virtualRow.start}px)`,
+                      }}
+                      title={title}
+                      onClick={() => {
+                        filesListRef.current?.focus({ preventScroll: true });
+                        onSelectFile(file);
+                      }}
+                    >
+                      <div className="file-path-full">
+                        {dir && <span className="file-dir">{dir}</span>}
+                        <span className="file-basename">{base}</span>
+                      </div>
+                      <StatusBadge status={file.status} />
                     </div>
-                    <StatusBadge status={file.status} />
-                  </div>
-                );
-              })
+                  );
+                })}
+              </div>
             )}
           </div>
         </div>
