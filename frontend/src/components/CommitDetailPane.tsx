@@ -73,7 +73,10 @@ export function CommitDetailPane({
   useEffect(() => {
     setBodyExpanded(false);
     setCopied(false);
-  }, [detail?.hash]);
+    if (filesListRef.current) {
+      filesListRef.current.scrollTop = 0;
+    }
+  }, [detail?.hash, filesListRef]);
 
   const handleCopyHash = async () => {
     if (!detail) return;
@@ -307,6 +310,7 @@ export function CommitDetailPane({
           onChangeViewMode={onChangeViewMode}
           onToggleIgnoreWhitespace={onToggleIgnoreWhitespace}
           onForceLoad={onForceLoad}
+          scrollResetKey={`${detail?.hash ?? ""}:${selectedFileKey}`}
           emptyTitle="No file selected"
           emptyDescription="Select a file from this commit to inspect its diff."
         />

@@ -901,6 +901,7 @@ export function App() {
                   setIgnoreWhitespace((prev) => !prev)
                 }
                 onForceLoad={() => setForceLoadDiff(true)}
+                scrollResetKey={`${activeRepoPath}:changes:${selectedChange ? changeFileKey(selectedChange) : ""}`}
                 emptyTitle={
                   changes.length === 0 ? "No local changes" : "No file selected"
                 }

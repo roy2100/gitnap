@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronUp,
@@ -38,6 +38,7 @@ interface DiffViewProps {
   onChangeViewMode: (mode: DiffViewMode) => void;
   onToggleIgnoreWhitespace: () => void;
   onForceLoad: () => void;
+  scrollResetKey?: string;
   emptyTitle?: string;
   emptyDescription?: string;
 }
@@ -162,6 +163,7 @@ export function DiffView({
   onChangeViewMode,
   onToggleIgnoreWhitespace,
   onForceLoad,
+  scrollResetKey,
   emptyTitle = "No file selected",
   emptyDescription = "Select a changed file to inspect its diff.",
 }: DiffViewProps) {
@@ -173,6 +175,9 @@ export function DiffView({
   const settingsRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const diffScrollRef = useRef<HTMLDivElement>(null);
+  const effectiveScrollKey =
+    scrollResetKey ?? `${diff?.oldPath ?? ""}:${diff?.path ?? ""}`;
+  const lastScrollKeyRef = useRef(effectiveScrollKey);
 
   const hasSearchableDiff = Boolean(
     !error &&
@@ -308,6 +313,16 @@ export function DiffView({
       searchInputRef.current?.select();
     }
   }, [searchOpen, hasSearchableDiff]);
+
+  useLayoutEffect(() => {
+    const container = diffScrollRef.current;
+    if (!container) return;
+    if (lastScrollKeyRef.current !== effectiveScrollKey) {
+      container.scrollTop = 0;
+      container.scrollLeft = 0;
+      lastScrollKeyRef.current = effectiveScrollKey;
+    }
+  }, [effectiveScrollKey, diff, viewMode]);
 
   useEffect(() => {
     if (
