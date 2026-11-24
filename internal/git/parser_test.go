@@ -61,7 +61,7 @@ index 1111111..2222222 100644
  	return
 `)
 
-	res := ParseUnifiedDiff(raw, "main.go", "", "M", false)
+	res := ParseUnifiedDiff(raw, "main.go", "", "M", false, false)
 	if res.IsBinary || res.IsTooLarge {
 		t.Fatalf("unexpected flags: %+v", res)
 	}
@@ -102,7 +102,7 @@ index 1111111..2222222 100644
 
 func TestParseUnifiedDiffBinaryAndSizeGuard(t *testing.T) {
 	binDiff := []byte("diff --git a/logo.png b/logo.png\nBinary files a/logo.png and b/logo.png differ\n")
-	res := ParseUnifiedDiff(binDiff, "logo.png", "", "M", false)
+	res := ParseUnifiedDiff(binDiff, "logo.png", "", "M", false, false)
 	if !res.IsBinary || len(res.Hunks) != 0 {
 		t.Fatalf("expected binary diff result, got %+v", res)
 	}
@@ -115,12 +115,12 @@ func TestParseUnifiedDiffBinaryAndSizeGuard(t *testing.T) {
 	}
 	bigRaw := []byte(b.String())
 
-	blocked := ParseUnifiedDiff(bigRaw, "big.txt", "", "M", false)
+	blocked := ParseUnifiedDiff(bigRaw, "big.txt", "", "M", false, false)
 	if !blocked.IsTooLarge || len(blocked.Hunks) != 0 {
 		t.Fatalf("expected IsTooLarge=true when forceLoad=false, got %+v", blocked)
 	}
 
-	forced := ParseUnifiedDiff(bigRaw, "big.txt", "", "M", true)
+	forced := ParseUnifiedDiff(bigRaw, "big.txt", "", "M", false, true)
 	if forced.IsTooLarge || len(forced.Hunks) != 1 || forced.Additions != 10005 {
 		t.Fatalf("expected parsed diff when forceLoad=true, got isTooLarge=%v hunks=%d additions=%d",
 			forced.IsTooLarge, len(forced.Hunks), forced.Additions)
@@ -132,7 +132,7 @@ func TestParseUnifiedDiffBinaryMarkerOnlyInHeader(t *testing.T) {
 	raw := []byte("diff --git a/notes.txt b/notes.txt\n" +
 		"--- a/notes.txt\n+++ b/notes.txt\n" +
 		"@@ -1,1 +1,2 @@\n context\n+Binary files a and b differ in theory\n")
-	res := ParseUnifiedDiff(raw, "notes.txt", "", "M", false)
+	res := ParseUnifiedDiff(raw, "notes.txt", "", "M", false, false)
 	if res.IsBinary {
 		t.Fatalf("content mention of binary marker must not flag IsBinary: %+v", res)
 	}
@@ -142,7 +142,7 @@ func TestParseUnifiedDiffBinaryMarkerOnlyInHeader(t *testing.T) {
 
 	// Truncated bounded output containing only the binary header still flags binary.
 	truncated := []byte("diff --git a/logo.png b/logo.png\nBinary files a/logo.png and b/logo.png differ\n")
-	truncatedRes := ParseUnifiedDiff(truncated, "logo.png", "", "M", false)
+	truncatedRes := ParseUnifiedDiff(truncated, "logo.png", "", "M", false, false)
 	if !truncatedRes.IsBinary {
 		t.Fatalf("expected IsBinary for truncated binary header, got %+v", truncatedRes)
 	}
@@ -151,7 +151,7 @@ func TestParseUnifiedDiffBinaryMarkerOnlyInHeader(t *testing.T) {
 func TestComputeLineSegmentsUTF8Invariant(t *testing.T) {
 	oldStr := `const msg = "你好，世界 v1";`
 	newStr := `const msg = "你好，Git v2";`
-	oldSegs, newSegs := computeLineSegments(oldStr, newStr)
+	oldSegs, newSegs := computeLineSegments(oldStr, newStr, false)
 
 	join := func(segs []DiffSegment) string {
 		var sb strings.Builder
@@ -184,7 +184,7 @@ func TestComputeLineSegmentsSkipsUnrelatedLines(t *testing.T) {
 		},
 	}
 	for _, pair := range unrelated {
-		oldSegs, newSegs := computeLineSegments(pair[0], pair[1])
+		oldSegs, newSegs := computeLineSegments(pair[0], pair[1], false)
 		if len(oldSegs) != 0 || len(newSegs) != 0 {
 			t.Errorf("expected no inline segments for unrelated lines:\n  old=%q -> %+v\n  new=%q -> %+v",
 				pair[0], oldSegs, pair[1], newSegs)
@@ -203,9 +203,124 @@ func TestComputeLineSegmentsSkipsUnrelatedLines(t *testing.T) {
 		},
 	}
 	for _, pair := range similar {
-		oldSegs, newSegs := computeLineSegments(pair[0], pair[1])
+		oldSegs, newSegs := computeLineSegments(pair[0], pair[1], false)
 		if len(oldSegs) == 0 || len(newSegs) == 0 {
 			t.Errorf("expected inline segments for similar lines:\n  old=%q\n  new=%q", pair[0], pair[1])
+		}
+	}
+}
+
+func TestComputeLineSegmentsIgnoreWhitespace(t *testing.T) {
+	join := func(segs []DiffSegment) string {
+		var sb strings.Builder
+		for _, s := range segs {
+			sb.WriteString(s.Text)
+		}
+		return sb.String()
+	}
+
+	collectChanged := func(segs []DiffSegment) []string {
+		var out []string
+		for _, s := range segs {
+			if s.Changed {
+				out = append(out, s.Text)
+			}
+		}
+		return out
+	}
+
+	// Contrast: when ignoreWhitespace=false, changed indentation is marked Changed=true.
+	oldIndent := `                </td>`
+	newIndent := `            </span>`
+	oldStrict, newStrict := computeLineSegments(oldIndent, newIndent, false)
+	if len(oldStrict) == 0 || !oldStrict[0].Changed || strings.TrimSpace(oldStrict[0].Text) != "" {
+		t.Fatalf("expected leading whitespace marked changed when ignoreWhitespace=false, got %+v", oldStrict)
+	}
+	if len(newStrict) == 0 {
+		t.Fatalf("expected non-empty strict new segments")
+	}
+
+	// With ignoreWhitespace=true, indentation and internal whitespace changes are not highlighted.
+	cases := []struct {
+		name        string
+		oldLine     string
+		newLine     string
+		wantOldChg  []string
+		wantNewChg  []string
+	}{
+		{
+			name:       "indentation change plus tag edit",
+			oldLine:    `                </td>`,
+			newLine:    `            </span>`,
+			wantOldChg: []string{"td"},
+			wantNewChg: []string{"span"},
+		},
+		{
+			name:       "indentation change plus opening tag edit",
+			oldLine:    `                <td className={x}>`,
+			newLine:    `            <div className={x}>`,
+			wantOldChg: []string{"td"},
+			wantNewChg: []string{"div"},
+		},
+		{
+			name:       "internal whitespace insertion plus identifier edit",
+			oldLine:    `foo(a+b)`,
+			newLine:    `foo(a + c)`,
+			wantOldChg: []string{"b"},
+			wantNewChg: []string{"c"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			oldSegs, newSegs := computeLineSegments(tc.oldLine, tc.newLine, true)
+			if join(oldSegs) != tc.oldLine || join(newSegs) != tc.newLine {
+				t.Fatalf("concatenation invariant broken:\n  old=%q != %q\n  new=%q != %q",
+					join(oldSegs), tc.oldLine, join(newSegs), tc.newLine)
+			}
+			for _, seg := range append(append([]DiffSegment{}, oldSegs...), newSegs...) {
+				if seg.Changed && strings.TrimSpace(seg.Text) == "" {
+					t.Fatalf("whitespace-only segment must not be Changed=true: %+v", seg)
+				}
+			}
+			gotOld := strings.Join(collectChanged(oldSegs), ",")
+			gotNew := strings.Join(collectChanged(newSegs), ",")
+			if gotOld != strings.Join(tc.wantOldChg, ",") || gotNew != strings.Join(tc.wantNewChg, ",") {
+				t.Fatalf("changed tokens mismatch:\n  got  old=%q new=%q\n  want old=%q new=%q\n  segs old=%+v new=%+v",
+					gotOld, gotNew, strings.Join(tc.wantOldChg, ","), strings.Join(tc.wantNewChg, ","), oldSegs, newSegs)
+			}
+		})
+	}
+
+	// Whitespace-only difference yields nil segments when ignoreWhitespace=true.
+	oldWSOnly, newWSOnly := computeLineSegments("    foo(a + b)", "\tfoo(a+b)  ", true)
+	if oldWSOnly != nil || newWSOnly != nil {
+		t.Fatalf("expected nil segments for whitespace-only diff, got %+v / %+v", oldWSOnly, newWSOnly)
+	}
+}
+
+func TestParseUnifiedDiffIgnoreWhitespaceInlineSegments(t *testing.T) {
+	raw := []byte(`diff --git a/DiffView.tsx b/DiffView.tsx
+index 1111111..2222222 100644
+--- a/DiffView.tsx
++++ b/DiffView.tsx
+@@ -790,1 +883,1 @@
+-                </td>
++            </span>
+`)
+
+	res := ParseUnifiedDiff(raw, "DiffView.tsx", "", "M", true, false)
+	if len(res.Hunks) != 1 || len(res.Hunks[0].Lines) != 2 {
+		t.Fatalf("unexpected hunks: %+v", res.Hunks)
+	}
+	for _, line := range res.Hunks[0].Lines {
+		if len(line.Segments) == 0 {
+			t.Fatalf("expected inline segments on %q", line.Content)
+		}
+		for _, seg := range line.Segments {
+			if seg.Changed && strings.TrimSpace(seg.Text) == "" {
+				t.Fatalf("unexpected changed whitespace segment in %+v", line.Segments)
+			}
 		}
 	}
 }

@@ -93,7 +93,7 @@ func deriveUnifiedStatus(x, y byte) string {
 }
 
 // ParseUnifiedDiff parses `git diff` / `git show` unified diff output into a structured DiffResult.
-func ParseUnifiedDiff(raw []byte, path, oldPath, status string, forceLoad bool) DiffResult {
+func ParseUnifiedDiff(raw []byte, path, oldPath, status string, ignoreWhitespace, forceLoad bool) DiffResult {
 	res := DiffResult{
 		Path:     path,
 		OldPath:  oldPath,
@@ -171,7 +171,7 @@ func ParseUnifiedDiff(raw []byte, path, oldPath, status string, forceLoad bool) 
 			}
 			inHeader = false
 			if curHunk != nil {
-				applyInlineDiffs(curHunk)
+				applyInlineDiffs(curHunk, ignoreWhitespace)
 				res.Hunks = append(res.Hunks, *curHunk)
 			}
 			hunk, ok := parseHunkHeader(line)
@@ -187,7 +187,7 @@ func ParseUnifiedDiff(raw []byte, path, oldPath, status string, forceLoad bool) 
 		if strings.HasPrefix(line, "diff --git ") {
 			inHeader = true
 			if curHunk != nil {
-				applyInlineDiffs(curHunk)
+				applyInlineDiffs(curHunk, ignoreWhitespace)
 				res.Hunks = append(res.Hunks, *curHunk)
 				curHunk = nil
 			}
@@ -260,7 +260,7 @@ func ParseUnifiedDiff(raw []byte, path, oldPath, status string, forceLoad bool) 
 	}
 
 	if curHunk != nil {
-		applyInlineDiffs(curHunk)
+		applyInlineDiffs(curHunk, ignoreWhitespace)
 		res.Hunks = append(res.Hunks, *curHunk)
 	}
 
@@ -439,7 +439,7 @@ func formatBytes(n int) string {
 	}
 }
 
-func applyInlineDiffs(hunk *DiffHunk) {
+func applyInlineDiffs(hunk *DiffHunk, ignoreWhitespace bool) {
 	lines := hunk.Lines
 	i := 0
 	for i < len(lines) {
@@ -472,14 +472,22 @@ func applyInlineDiffs(hunk *DiffHunk) {
 			pairs = addCount
 		}
 		for p := 0; p < pairs; p++ {
-			oldSegs, newSegs := computeLineSegments(lines[delStart+p].Content, lines[addStart+p].Content)
+			oldSegs, newSegs := computeLineSegments(lines[delStart+p].Content, lines[addStart+p].Content, ignoreWhitespace)
 			lines[delStart+p].Segments = oldSegs
 			lines[addStart+p].Segments = newSegs
 		}
 	}
 }
 
-func computeLineSegments(oldLine, newLine string) ([]DiffSegment, []DiffSegment) {
+func isWhitespaceToken(tok string) bool {
+	if tok == "" {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(tok)
+	return unicode.IsSpace(r)
+}
+
+func computeLineSegments(oldLine, newLine string, ignoreWhitespace bool) ([]DiffSegment, []DiffSegment) {
 	if oldLine == newLine || oldLine == "" || newLine == "" {
 		return nil, nil
 	}
@@ -491,6 +499,93 @@ func computeLineSegments(oldLine, newLine string) ([]DiffSegment, []DiffSegment)
 	newTokens := tokenizeForInlineDiff(newLine)
 	if len(oldTokens) > maxInlineTokens || len(newTokens) > maxInlineTokens {
 		return nil, nil
+	}
+
+	var oldSegs, newSegs []DiffSegment
+	commonNonWS := 0
+
+	if ignoreWhitespace {
+		oldNonWSIdx := make([]int, 0, len(oldTokens))
+		for idx, tok := range oldTokens {
+			if !isWhitespaceToken(tok) {
+				oldNonWSIdx = append(oldNonWSIdx, idx)
+			}
+		}
+		newNonWSIdx := make([]int, 0, len(newTokens))
+		for idx, tok := range newTokens {
+			if !isWhitespaceToken(tok) {
+				newNonWSIdx = append(newNonWSIdx, idx)
+			}
+		}
+
+		m := len(oldNonWSIdx)
+		n := len(newNonWSIdx)
+		if m == 0 || n == 0 {
+			return nil, nil
+		}
+
+		dp := make([][]int, m+1)
+		for i := range dp {
+			dp[i] = make([]int, n+1)
+		}
+		for i := m - 1; i >= 0; i-- {
+			for j := n - 1; j >= 0; j-- {
+				if oldTokens[oldNonWSIdx[i]] == newTokens[newNonWSIdx[j]] {
+					dp[i][j] = dp[i+1][j+1] + 1
+				} else if dp[i+1][j] >= dp[i][j+1] {
+					dp[i][j] = dp[i+1][j]
+				} else {
+					dp[i][j] = dp[i][j+1]
+				}
+			}
+		}
+
+		if dp[0][0] == 0 {
+			return nil, nil
+		}
+
+		oldMatched := make([]bool, len(oldTokens))
+		newMatched := make([]bool, len(newTokens))
+		i, j := 0, 0
+		for i < m && j < n {
+			if oldTokens[oldNonWSIdx[i]] == newTokens[newNonWSIdx[j]] {
+				oi := oldNonWSIdx[i]
+				nj := newNonWSIdx[j]
+				oldMatched[oi] = true
+				newMatched[nj] = true
+				commonNonWS += countNonSpaceRunes(oldTokens[oi])
+				i++
+				j++
+			} else if dp[i+1][j] >= dp[i][j+1] {
+				i++
+			} else {
+				j++
+			}
+		}
+
+		if !passesInlineSimilarity(oldLine, newLine, commonNonWS) {
+			return nil, nil
+		}
+
+		hasChanged := false
+		for k, tok := range oldTokens {
+			changed := !isWhitespaceToken(tok) && !oldMatched[k]
+			if changed {
+				hasChanged = true
+			}
+			oldSegs = appendSegment(oldSegs, tok, changed)
+		}
+		for k, tok := range newTokens {
+			changed := !isWhitespaceToken(tok) && !newMatched[k]
+			if changed {
+				hasChanged = true
+			}
+			newSegs = appendSegment(newSegs, tok, changed)
+		}
+		if !hasChanged {
+			return nil, nil
+		}
+		return oldSegs, newSegs
 	}
 
 	m := len(oldTokens)
@@ -517,8 +612,6 @@ func computeLineSegments(oldLine, newLine string) ([]DiffSegment, []DiffSegment)
 		return nil, nil
 	}
 
-	var oldSegs, newSegs []DiffSegment
-	commonNonWS := 0
 	i, j := 0, 0
 	for i < m && j < n {
 		if oldTokens[i] == newTokens[j] {
@@ -544,19 +637,26 @@ func computeLineSegments(oldLine, newLine string) ([]DiffSegment, []DiffSegment)
 		j++
 	}
 
-	oldNonWS := countNonSpaceRunes(oldLine)
-	newNonWS := countNonSpaceRunes(newLine)
-	if oldNonWS == 0 || newNonWS == 0 || commonNonWS == 0 {
-		return nil, nil
-	}
-	if commonNonWS < minInlineCommonNonWS && !(oldNonWS == newNonWS && commonNonWS == oldNonWS) {
-		return nil, nil
-	}
-	if commonNonWS*200 < (oldNonWS+newNonWS)*minInlineSimilarityPct {
+	if !passesInlineSimilarity(oldLine, newLine, commonNonWS) {
 		return nil, nil
 	}
 
 	return oldSegs, newSegs
+}
+
+func passesInlineSimilarity(oldLine, newLine string, commonNonWS int) bool {
+	oldNonWS := countNonSpaceRunes(oldLine)
+	newNonWS := countNonSpaceRunes(newLine)
+	if oldNonWS == 0 || newNonWS == 0 || commonNonWS == 0 {
+		return false
+	}
+	if commonNonWS < minInlineCommonNonWS && !(oldNonWS == newNonWS && commonNonWS == oldNonWS) {
+		return false
+	}
+	if commonNonWS*200 < (oldNonWS+newNonWS)*minInlineSimilarityPct {
+		return false
+	}
+	return true
 }
 
 func countNonSpaceRunes(s string) int {

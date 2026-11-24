@@ -116,7 +116,7 @@ func GetWorkingFileDiff(path, filePath, oldPath, status string, ignoreWhitespace
 	if err != nil {
 		return DiffResult{}, err
 	}
-	return ParseUnifiedDiff(raw, filePath, oldPath, status, forceLoad), nil
+	return ParseUnifiedDiff(raw, filePath, oldPath, status, ignoreWhitespace, forceLoad), nil
 }
 
 // GetCommits lists commits in topological/date order with pagination and optional message grep.
@@ -274,7 +274,7 @@ func GetCommitFileDiff(path, hash, filePath, oldPath string, ignoreWhitespace, f
 	if oldPath != "" && oldPath != filePath {
 		status = "R"
 	}
-	return ParseUnifiedDiff(raw, filePath, oldPath, status, forceLoad), nil
+	return ParseUnifiedDiff(raw, filePath, oldPath, status, ignoreWhitespace, forceLoad), nil
 }
 
 type numstatEntry struct {
