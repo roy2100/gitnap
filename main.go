@@ -135,6 +135,13 @@ func main() {
 		},
 	})
 
+	appMenu, syncRepoMenuEnabled := buildApplicationMenu(app, repoStore)
+	syncRepoMenuEnabled(cfg.ActiveRepo != "")
+	gitService.setOnActiveRepoChange(func(activeRepo string) {
+		syncRepoMenuEnabled(activeRepo != "")
+	})
+	app.Menu.Set(appMenu)
+
 	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:     "Mygit",
 		Width:     initialWidth,

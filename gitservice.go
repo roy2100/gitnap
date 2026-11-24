@@ -11,12 +11,23 @@ import (
 
 // GitService exposes repository management and Git operations to the frontend.
 type GitService struct {
-	store *store.Store
+	store              *store.Store
+	onActiveRepoChange func(activeRepo string)
 }
 
 // NewGitService creates a GitService backed by the given repository store.
 func NewGitService(s *store.Store) *GitService {
 	return &GitService{store: s}
+}
+
+func (s *GitService) setOnActiveRepoChange(fn func(activeRepo string)) {
+	s.onActiveRepoChange = fn
+}
+
+func (s *GitService) notifyActiveRepoChange(activeRepo string) {
+	if s.onActiveRepoChange != nil {
+		s.onActiveRepoChange(activeRepo)
+	}
 }
 
 func (s *GitService) ListRepos() (store.Config, error) {
@@ -32,20 +43,29 @@ func (s *GitService) AddRepo(path string) (git.RepoInfo, error) {
 	if err != nil {
 		return git.RepoInfo{}, err
 	}
-	if _, err := s.store.AddRepo(info.Path, info.Name); err != nil {
+	cfg, err := s.store.AddRepo(info.Path, info.Name)
+	if err != nil {
 		return git.RepoInfo{}, err
 	}
+	s.notifyActiveRepoChange(cfg.ActiveRepo)
 	return info, nil
 }
 
 func (s *GitService) RemoveRepo(path string) (store.Config, error) {
-	return s.store.RemoveRepo(path)
+	cfg, err := s.store.RemoveRepo(path)
+	if err != nil {
+		return store.Config{}, err
+	}
+	s.notifyActiveRepoChange(cfg.ActiveRepo)
+	return cfg, nil
 }
 
 func (s *GitService) SetActiveRepo(path string) (git.RepoInfo, error) {
-	if _, err := s.store.SetActiveRepo(path); err != nil {
+	cfg, err := s.store.SetActiveRepo(path)
+	if err != nil {
 		return git.RepoInfo{}, err
 	}
+	s.notifyActiveRepoChange(cfg.ActiveRepo)
 	return git.GetRepoInfo(path)
 }
 
