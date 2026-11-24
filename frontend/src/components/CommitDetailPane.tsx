@@ -25,6 +25,8 @@ interface CommitDetailPaneProps {
   onChangeViewMode: (mode: DiffViewMode) => void;
   onToggleIgnoreWhitespace: () => void;
   onForceLoad: () => void;
+  filesListRef: React.RefObject<HTMLDivElement>;
+  onFocusCommitList: () => void;
 }
 
 export function commitFileKey(file: CommitFile): string {
@@ -62,6 +64,8 @@ export function CommitDetailPane({
   onChangeViewMode,
   onToggleIgnoreWhitespace,
   onForceLoad,
+  filesListRef,
+  onFocusCommitList,
 }: CommitDetailPaneProps) {
   const [bodyExpanded, setBodyExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -126,14 +130,37 @@ export function CommitDetailPane({
     : "";
 
   const handleFilesKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      onFocusCommitList();
+      return;
+    }
     if (files.length === 0) return;
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    e.preventDefault();
     const cur = files.findIndex((f) => commitFileKey(f) === selectedFileKey);
-    const delta = e.key === "ArrowDown" ? 1 : -1;
-    const next =
-      cur < 0 ? 0 : Math.max(0, Math.min(files.length - 1, cur + delta));
-    onSelectFile(files[next]);
+    let next: number;
+    switch (e.key) {
+      case "ArrowDown":
+        next = cur < 0 ? 0 : Math.min(files.length - 1, cur + 1);
+        break;
+      case "ArrowUp":
+        next = cur < 0 ? 0 : Math.max(0, cur - 1);
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = files.length - 1;
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+    if (next !== cur) {
+      onSelectFile(files[next]);
+    }
+    (
+      filesListRef.current?.children[next] as HTMLElement | undefined
+    )?.scrollIntoView({ block: "nearest" });
   };
 
   return (
@@ -217,7 +244,9 @@ export function CommitDetailPane({
           </div>
 
           <div
+            ref={filesListRef}
             className="commit-files-list"
+            role="listbox"
             tabIndex={0}
             onKeyDown={handleFilesKeyDown}
           >
@@ -239,9 +268,14 @@ export function CommitDetailPane({
                 return (
                   <div
                     key={key}
+                    role="option"
+                    aria-selected={selected}
                     className={`file-row file-row-selectable${selected ? " selected" : ""}`}
                     title={title}
-                    onClick={() => onSelectFile(file)}
+                    onClick={() => {
+                      filesListRef.current?.focus({ preventScroll: true });
+                      onSelectFile(file);
+                    }}
                   >
                     <div className="file-path-full">
                       {dir && <span className="file-dir">{dir}</span>}

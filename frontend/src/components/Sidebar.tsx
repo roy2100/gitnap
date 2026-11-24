@@ -27,6 +27,8 @@ interface SidebarProps {
   loadingMoreCommits: boolean;
   onLoadMoreCommits: () => void;
   hasCommits: boolean;
+  historyListRef: React.RefObject<HTMLDivElement>;
+  onFocusCommitFiles: () => void;
 }
 
 export function changeFileKey(file: ChangedFile): string {
@@ -51,8 +53,10 @@ export function Sidebar({
   loadingMoreCommits,
   onLoadMoreCommits,
   hasCommits,
+  historyListRef,
+  onFocusCommitFiles,
 }: SidebarProps) {
-  const historyScrollRef = useRef<HTMLDivElement>(null);
+  const changesListRef = useRef<HTMLDivElement>(null);
 
   const filteredChanges = useMemo(() => {
     const q = changesFilter.trim().toLowerCase();
@@ -66,10 +70,16 @@ export function Sidebar({
 
   const rowVirtualizer = useVirtualizer({
     count: commits.length,
-    getScrollElement: () => historyScrollRef.current,
+    getScrollElement: () => historyListRef.current,
     estimateSize: () => 52,
     overscan: 10,
   });
+
+  useEffect(() => {
+    const target =
+      activeTab === "changes" ? changesListRef.current : historyListRef.current;
+    target?.focus({ preventScroll: true });
+  }, [activeTab, historyListRef]);
 
   const virtualItems = rowVirtualizer.getVirtualItems();
 
@@ -92,30 +102,68 @@ export function Sidebar({
 
   const handleChangesKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (filteredChanges.length === 0) return;
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    e.preventDefault();
     const currentIdx = filteredChanges.findIndex(
       (f) => changeFileKey(f) === selectedChangeKey
     );
-    const delta = e.key === "ArrowDown" ? 1 : -1;
-    const nextIdx =
-      currentIdx < 0
-        ? 0
-        : Math.max(0, Math.min(filteredChanges.length - 1, currentIdx + delta));
-    onSelectChange(filteredChanges[nextIdx]);
+    let nextIdx: number;
+    switch (e.key) {
+      case "ArrowDown":
+        nextIdx =
+          currentIdx < 0
+            ? 0
+            : Math.min(filteredChanges.length - 1, currentIdx + 1);
+        break;
+      case "ArrowUp":
+        nextIdx = currentIdx < 0 ? 0 : Math.max(0, currentIdx - 1);
+        break;
+      case "Home":
+        nextIdx = 0;
+        break;
+      case "End":
+        nextIdx = filteredChanges.length - 1;
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+    if (nextIdx !== currentIdx) {
+      onSelectChange(filteredChanges[nextIdx]);
+    }
+    (
+      changesListRef.current?.children[nextIdx] as HTMLElement | undefined
+    )?.scrollIntoView({ block: "nearest" });
   };
 
   const handleHistoryKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (commits.length === 0) return;
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    e.preventDefault();
+    if (e.key === "ArrowRight") {
+      e.preventDefault();
+      onFocusCommitFiles();
+      return;
+    }
     const currentIdx = commits.findIndex((c) => c.hash === selectedCommitHash);
-    const delta = e.key === "ArrowDown" ? 1 : -1;
-    const nextIdx =
-      currentIdx < 0
-        ? 0
-        : Math.max(0, Math.min(commits.length - 1, currentIdx + delta));
-    onSelectCommit(commits[nextIdx].hash);
+    let nextIdx: number;
+    switch (e.key) {
+      case "ArrowDown":
+        nextIdx =
+          currentIdx < 0 ? 0 : Math.min(commits.length - 1, currentIdx + 1);
+        break;
+      case "ArrowUp":
+        nextIdx = currentIdx < 0 ? 0 : Math.max(0, currentIdx - 1);
+        break;
+      case "Home":
+        nextIdx = 0;
+        break;
+      case "End":
+        nextIdx = commits.length - 1;
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+    if (nextIdx !== currentIdx) {
+      onSelectCommit(commits[nextIdx].hash);
+    }
     rowVirtualizer.scrollToIndex(nextIdx, { align: "auto" });
   };
 
@@ -172,7 +220,10 @@ export function Sidebar({
           </div>
 
           <div
+            key="changes-list"
+            ref={changesListRef}
             className="sidebar-list"
+            role="listbox"
             tabIndex={0}
             onKeyDown={handleChangesKeyDown}
           >
@@ -195,9 +246,14 @@ export function Sidebar({
                 return (
                   <div
                     key={key}
+                    role="option"
+                    aria-selected={selected}
                     className={`file-row file-row-selectable${selected ? " selected" : ""}`}
                     title={title}
-                    onClick={() => onSelectChange(file)}
+                    onClick={() => {
+                      changesListRef.current?.focus({ preventScroll: true });
+                      onSelectChange(file);
+                    }}
                   >
                     <div className="file-path-full">
                       {dir && <span className="file-dir">{dir}</span>}
@@ -243,8 +299,10 @@ export function Sidebar({
           </div>
 
           <div
-            ref={historyScrollRef}
+            key="history-list"
+            ref={historyListRef}
             className="sidebar-list"
+            role="listbox"
             tabIndex={0}
             onKeyDown={handleHistoryKeyDown}
           >
@@ -270,12 +328,17 @@ export function Sidebar({
                   return (
                     <div
                       key={commit.hash}
+                      role="option"
+                      aria-selected={selected}
                       className={`commit-row${selected ? " selected" : ""}`}
                       style={{
                         height: `${virtualRow.size}px`,
                         transform: `translateY(${virtualRow.start}px)`,
                       }}
-                      onClick={() => onSelectCommit(commit.hash)}
+                      onClick={() => {
+                        historyListRef.current?.focus({ preventScroll: true });
+                        onSelectCommit(commit.hash);
+                      }}
                     >
                       <div className="commit-subject" title={commit.subject}>
                         {commit.subject || "(no commit message)"}

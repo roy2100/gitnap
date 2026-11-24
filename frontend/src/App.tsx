@@ -141,6 +141,9 @@ export function App() {
   const diffSeqRef = useRef(0);
   const lastRefreshMsRef = useRef(0);
 
+  const historyListRef = useRef<HTMLDivElement>(null);
+  const commitFilesListRef = useRef<HTMLDivElement>(null);
+
   // Keep latest selections in refs for clean refresh reads without effect loops.
   const selectedChangeRef = useRef<ChangedFile | null>(null);
   selectedChangeRef.current = selectedChange;
@@ -676,6 +679,10 @@ export function App() {
             loadingMoreCommits={loadingMoreCommits}
             onLoadMoreCommits={handleLoadMoreCommits}
             hasCommits={repoInfo?.hasCommits ?? true}
+            historyListRef={historyListRef}
+            onFocusCommitFiles={() =>
+              commitFilesListRef.current?.focus({ preventScroll: true })
+            }
           />
 
           <div
@@ -741,6 +748,10 @@ export function App() {
                 setIgnoreWhitespace((prev) => !prev)
               }
               onForceLoad={() => setForceLoadDiff(true)}
+              filesListRef={commitFilesListRef}
+              onFocusCommitList={() =>
+                historyListRef.current?.focus({ preventScroll: true })
+              }
             />
           )}
         </main>

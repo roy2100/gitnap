@@ -515,31 +515,40 @@ input {
   background: var(--bg-hover);
 }
 
-.file-row.selected {
-  background: var(--bg-selected);
+.file-row.selected,
+.file-row.selected:hover {
+  background: var(--bg-selected-muted);
 }
 
-.file-row-selectable.selected {
+.sidebar-list:focus-within .file-row-selectable.selected,
+.sidebar-list:focus-within .file-row-selectable.selected:hover,
+.commit-files-list:focus-within .file-row-selectable.selected,
+.commit-files-list:focus-within .file-row-selectable.selected:hover {
   background: var(--accent);
   color: #ffffff;
 }
 
-.file-row-selectable.selected .file-dir,
-.file-row-selectable.selected .file-basename {
+.sidebar-list:focus-within .file-row-selectable.selected .file-dir,
+.sidebar-list:focus-within .file-row-selectable.selected .file-basename,
+.commit-files-list:focus-within .file-row-selectable.selected .file-dir,
+.commit-files-list:focus-within .file-row-selectable.selected .file-basename {
   color: #ffffff;
 }
 
-.file-row-selectable.selected .file-dir {
+.sidebar-list:focus-within .file-row-selectable.selected .file-dir,
+.commit-files-list:focus-within .file-row-selectable.selected .file-dir {
   opacity: 0.88;
 }
 
-.file-row-selectable.selected .status-badge {
+.sidebar-list:focus-within .file-row-selectable.selected .status-badge,
+.commit-files-list:focus-within .file-row-selectable.selected .status-badge {
   color: #ffffff;
   background: rgba(255, 255, 255, 0.16);
   border-color: rgba(255, 255, 255, 0.72);
 }
 
-.file-row-selectable.selected .staged-dot {
+.sidebar-list:focus-within .file-row-selectable.selected .staged-dot,
+.commit-files-list:focus-within .file-row-selectable.selected .staged-dot {
   background: #ffffff;
 }
 
@@ -631,8 +640,23 @@ input {
   background: var(--bg-hover);
 }
 
-.commit-row.selected {
-  background: var(--bg-selected);
+.commit-row.selected,
+.commit-row.selected:hover {
+  background: var(--bg-selected-muted);
+}
+
+.sidebar-list:focus-within .commit-row.selected,
+.sidebar-list:focus-within .commit-row.selected:hover {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.sidebar-list:focus-within .commit-row.selected .commit-subject {
+  color: #ffffff;
+}
+
+.sidebar-list:focus-within .commit-row.selected .commit-meta {
+  color: rgba(255, 255, 255, 0.85);
 }
 
 .commit-subject {
