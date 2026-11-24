@@ -147,6 +147,15 @@ export interface RepoInfo {
 }
 
 /**
+ * RepoSnapshot bundles repository metadata and working-tree changes from a
+ * single `git status --porcelain=v2 --branch -z -uall` invocation.
+ */
+export interface RepoSnapshot {
+    "info": RepoInfo;
+    "changes": ChangedFile[] | null;
+}
+
+/**
  * SyncStatus describes the current branch's remote tracking and ahead/behind state.
  */
 export interface SyncStatus {

@@ -11,7 +11,7 @@ import (
 // ListBranches returns all local branches sorted by most recent committer date,
 // with the current and default branches marked and last active timestamps attached.
 func ListBranches(path string) (BranchList, error) {
-	top, err := ValidateRepo(path)
+	top, err := resolveRepoRoot(path)
 	if err != nil {
 		return BranchList{}, err
 	}

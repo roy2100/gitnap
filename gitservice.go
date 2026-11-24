@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -9,15 +10,118 @@ import (
 	"mygit/internal/store"
 )
 
+// StartupSnapshot is returned by GetStartupSnapshot to hydrate the frontend
+// in a single IPC call, prewarmed in parallel with WKWebView initialization.
+type StartupSnapshot struct {
+	Config       store.Config      `json:"config"`
+	ActiveRepo   string            `json:"activeRepo"`
+	RepoInfo     *git.RepoInfo     `json:"repoInfo,omitempty"`
+	Changes      []git.ChangedFile `json:"changes"`
+	FirstDiff    *git.DiffResult   `json:"firstDiff,omitempty"`
+	FirstDiffKey string            `json:"firstDiffKey,omitempty"`
+	Error        string            `json:"error,omitempty"`
+}
+
 // GitService exposes repository management and Git operations to the frontend.
 type GitService struct {
 	store              *store.Store
 	onActiveRepoChange func(activeRepo string)
+	prewarmMu          sync.Mutex
+	prewarmDone        chan struct{}
+	prewarmData        StartupSnapshot
+	prewarmUsed        bool
 }
 
 // NewGitService creates a GitService backed by the given repository store.
 func NewGitService(s *store.Store) *GitService {
 	return &GitService{store: s}
+}
+
+func (s *GitService) prewarmStartup(cfg store.Config) {
+	done := make(chan struct{})
+	s.prewarmMu.Lock()
+	s.prewarmDone = done
+	s.prewarmUsed = false
+	s.prewarmMu.Unlock()
+
+	go func() {
+		defer close(done)
+		snap := s.buildStartupSnapshot(cfg)
+		s.prewarmMu.Lock()
+		s.prewarmData = snap
+		s.prewarmMu.Unlock()
+	}()
+}
+
+func (s *GitService) buildStartupSnapshot(cfg store.Config) StartupSnapshot {
+	initialPath := cfg.ActiveRepo
+	if initialPath == "" && len(cfg.Repos) > 0 {
+		initialPath = cfg.Repos[0].Path
+	}
+
+	snap := StartupSnapshot{
+		Config:     cfg,
+		ActiveRepo: initialPath,
+		Changes:    []git.ChangedFile{},
+	}
+	if initialPath == "" {
+		return snap
+	}
+
+	repoSnap, err := git.GetRepoSnapshot(initialPath)
+	if err != nil {
+		snap.Error = err.Error()
+		return snap
+	}
+
+	info := repoSnap.Info
+	snap.RepoInfo = &info
+	snap.Changes = repoSnap.Changes
+
+	if len(repoSnap.Changes) > 0 {
+		first := repoSnap.Changes[0]
+		diffRes, err := git.GetWorkingFileDiffWithHead(
+			info.Path,
+			first.Path,
+			first.OldPath,
+			first.Status,
+			info.HasCommits,
+			cfg.IgnoreWhitespace,
+			false,
+		)
+		if err == nil {
+			snap.FirstDiff = &diffRes
+			snap.FirstDiffKey = first.Status + ":" + first.OldPath + ":" + first.Path
+		}
+	}
+
+	return snap
+}
+
+func (s *GitService) GetStartupSnapshot() (StartupSnapshot, error) {
+	s.prewarmMu.Lock()
+	done := s.prewarmDone
+	used := s.prewarmUsed
+	if done != nil && !used {
+		s.prewarmUsed = true
+		s.prewarmMu.Unlock()
+		<-done
+		s.prewarmMu.Lock()
+		snap := s.prewarmData
+		s.prewarmMu.Unlock()
+		return snap, nil
+	}
+	s.prewarmMu.Unlock()
+
+	cfg, err := s.store.Load()
+	if err != nil {
+		return StartupSnapshot{}, err
+	}
+	return s.buildStartupSnapshot(cfg), nil
+}
+
+func (s *GitService) GetRepoSnapshot(path string) (git.RepoSnapshot, error) {
+	return git.GetRepoSnapshot(path)
 }
 
 func (s *GitService) setOnActiveRepoChange(fn func(activeRepo string)) {

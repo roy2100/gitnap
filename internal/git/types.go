@@ -20,6 +20,13 @@ type RepoInfo struct {
 	Sync         SyncStatus `json:"sync"`
 }
 
+// RepoSnapshot bundles repository metadata and working-tree changes from a
+// single `git status --porcelain=v2 --branch -z -uall` invocation.
+type RepoSnapshot struct {
+	Info    RepoInfo      `json:"info"`
+	Changes []ChangedFile `json:"changes"`
+}
+
 // BranchInfo describes a single local branch.
 type BranchInfo struct {
 	Name         string `json:"name"`

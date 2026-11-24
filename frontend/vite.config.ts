@@ -9,5 +9,8 @@ export default defineConfig({
     port: Number(process.env.WAILS_VITE_PORT) || 9245,
     strictPort: true,
   },
+  worker: {
+    format: "es",
+  },
   plugins: [react(), wails("./bindings")],
 });

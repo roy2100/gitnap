@@ -324,3 +324,76 @@ index 1111111..2222222 100644
 		}
 	}
 }
+
+func TestParseStatusPorcelainV2Z(t *testing.T) {
+	raw := []byte(
+		"# branch.oid 0123456789abcdef0123456789abcdef01234567\x00" +
+			"# branch.head main\x00" +
+			"# branch.upstream origin/main\x00" +
+			"# branch.ab +2 -1\x00" +
+			"1 .M N... 100644 100644 100644 1111111 1111111 modified.go\x00" +
+			"1 MM N... 100644 100644 100644 1111111 2222222 both.go\x00" +
+			"1 A. N... 000000 100644 100644 0000000 1111111 added.txt\x00" +
+			"1 D. N... 100644 000000 000000 1111111 0000000 deleted_staged.go\x00" +
+			"1 .D N... 100644 100644 000000 1111111 1111111 deleted_unstaged.go\x00" +
+			"2 R. N... 100644 100644 100644 1111111 1111111 R100 new name.go\x00old name.go\x00" +
+			"2 C. N... 100644 100644 100644 1111111 1111111 C100 copied.go\x00orig.go\x00" +
+			"u UU N... 100644 100644 100644 100644 1111 2222 3333 conflict.txt\x00" +
+			"? dir/中文 文件.md\x00" +
+			"? app/[id]/page.tsx\x00" +
+			"! ignored.log\x00",
+	)
+
+	got := ParseStatusPorcelainV2Z(raw)
+	if got.BranchOID != "0123456789abcdef0123456789abcdef01234567" ||
+		got.BranchHead != "main" ||
+		got.Upstream != "origin/main" ||
+		got.Ahead != 2 || got.Behind != 1 {
+		t.Fatalf("unexpected branch headers: %+v", got)
+	}
+
+	if len(got.Changes) != 10 {
+		t.Fatalf("expected 10 entries, got %d: %+v", len(got.Changes), got.Changes)
+	}
+
+	cases := []struct {
+		idx       int
+		path      string
+		oldPath   string
+		status    string
+		rawStatus string
+		staged    bool
+		unstaged  bool
+	}{
+		{0, "modified.go", "", "M", " M", false, true},
+		{1, "both.go", "", "M", "MM", true, true},
+		{2, "added.txt", "", "A", "A ", true, false},
+		{3, "deleted_staged.go", "", "D", "D ", true, false},
+		{4, "deleted_unstaged.go", "", "D", " D", false, true},
+		{5, "new name.go", "old name.go", "R", "R ", true, false},
+		{6, "copied.go", "orig.go", "C", "C ", true, false},
+		{7, "conflict.txt", "", "U", "UU", true, true},
+		{8, "dir/中文 文件.md", "", "?", "??", false, false},
+		{9, "app/[id]/page.tsx", "", "?", "??", false, false},
+	}
+
+	for _, tc := range cases {
+		f := got.Changes[tc.idx]
+		if f.Path != tc.path || f.OldPath != tc.oldPath || f.Status != tc.status ||
+			f.RawStatus != tc.rawStatus || f.Staged != tc.staged || f.Unstaged != tc.unstaged {
+			t.Errorf("entry %d mismatch:\n got: %+v\nwant: path=%q oldPath=%q status=%q raw=%q staged=%v unstaged=%v",
+				tc.idx, f, tc.path, tc.oldPath, tc.status, tc.rawStatus, tc.staged, tc.unstaged)
+		}
+	}
+
+	// Unborn and detached header checks.
+	unborn := ParseStatusPorcelainV2Z([]byte("# branch.oid (initial)\x00# branch.head main\x00"))
+	if unborn.BranchOID != "(initial)" || unborn.BranchHead != "main" || len(unborn.Changes) != 0 {
+		t.Fatalf("unexpected unborn parse: %+v", unborn)
+	}
+
+	detached := ParseStatusPorcelainV2Z([]byte("# branch.oid abcdef1234567890\x00# branch.head (detached)\x00"))
+	if detached.BranchOID != "abcdef1234567890" || detached.BranchHead != "(detached)" {
+		t.Fatalf("unexpected detached parse: %+v", detached)
+	}
+}

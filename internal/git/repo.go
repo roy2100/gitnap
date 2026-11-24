@@ -5,12 +5,27 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 )
 
 const emptyTreeHash = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+// resolveRepoRoot fast-paths repository root validation when path already
+// points directly at a repository root containing `.git`, avoiding an extra
+// `git rev-parse --show-toplevel` subprocess.
+func resolveRepoRoot(path string) (string, error) {
+	if strings.TrimSpace(path) == "" {
+		return "", errors.New("repository path cannot be empty")
+	}
+	clean := filepath.Clean(path)
+	if _, err := os.Stat(filepath.Join(clean, ".git")); err == nil {
+		return clean, nil
+	}
+	return ValidateRepo(path)
+}
 
 // ValidateRepo resolves path to the Git repository top-level directory.
 func ValidateRepo(path string) (string, error) {
@@ -28,45 +43,72 @@ func ValidateRepo(path string) (string, error) {
 	return filepath.Clean(top), nil
 }
 
-// GetRepoInfo returns branch state, commit availability, and changed file count.
-func GetRepoInfo(path string) (RepoInfo, error) {
-	top, err := ValidateRepo(path)
+// GetRepoSnapshot collects repository metadata, sync status, and working-tree
+// changes in a single `git status --porcelain=v2 --branch -z -uall` invocation.
+func GetRepoSnapshot(path string) (RepoSnapshot, error) {
+	top, err := resolveRepoRoot(path)
 	if err != nil {
-		return RepoInfo{}, err
+		return RepoSnapshot{}, err
 	}
+
+	out, err := runGit(context.Background(), top, "status", "--porcelain=v2", "--branch", "-z", "-uall")
+	if err != nil {
+		return RepoSnapshot{}, err
+	}
+
+	parsed := ParseStatusPorcelainV2Z(out)
+	hasCommits := parsed.BranchOID != "" && parsed.BranchOID != "(initial)"
 
 	info := RepoInfo{
-		Path: top,
-		Name: filepath.Base(top),
+		Path:         top,
+		Name:         filepath.Base(top),
+		HasCommits:   hasCommits,
+		ChangedCount: len(parsed.Changes),
 	}
 
-	hasCommits := true
-	if _, err := runGit(context.Background(), top, "rev-parse", "--verify", "HEAD"); err != nil {
-		hasCommits = false
-	}
-	info.HasCommits = hasCommits
-
-	branchOut, err := runGit(context.Background(), top, "symbolic-ref", "--short", "HEAD")
-	if err == nil {
-		info.Branch = strings.TrimSpace(string(branchOut))
-	} else if hasCommits {
-		headOut, headErr := runGit(context.Background(), top, "rev-parse", "--short", "HEAD")
-		if headErr != nil {
-			return RepoInfo{}, headErr
-		}
-		info.Branch = "HEAD detached at " + strings.TrimSpace(string(headOut))
+	switch {
+	case parsed.BranchHead == "(detached)":
 		info.IsDetached = true
-	} else {
+		short := parsed.BranchOID
+		if len(short) > 7 {
+			short = short[:7]
+		}
+		info.Branch = "HEAD detached at " + short
+	case parsed.BranchHead != "":
+		info.Branch = parsed.BranchHead
+	default:
 		info.Branch = "HEAD (unborn)"
 	}
 
-	changes, err := GetWorkingChanges(top)
+	if parsed.Upstream != "" && hasCommits && !info.IsDetached {
+		remote := ""
+		if parts := strings.SplitN(parsed.Upstream, "/", 2); len(parts) > 0 {
+			remote = parts[0]
+		}
+		info.Sync = SyncStatus{
+			HasUpstream: true,
+			Upstream:    parsed.Upstream,
+			Remote:      remote,
+			Ahead:       parsed.Ahead,
+			Behind:      parsed.Behind,
+		}
+	} else {
+		info.Sync = SyncStatus{Remote: detectRemote(top)}
+	}
+
+	return RepoSnapshot{
+		Info:    info,
+		Changes: parsed.Changes,
+	}, nil
+}
+
+// GetRepoInfo returns branch state, commit availability, and changed file count.
+func GetRepoInfo(path string) (RepoInfo, error) {
+	snap, err := GetRepoSnapshot(path)
 	if err != nil {
 		return RepoInfo{}, err
 	}
-	info.ChangedCount = len(changes)
-	info.Sync = GetSyncStatus(top, hasCommits, info.IsDetached)
-	return info, nil
+	return snap.Info, nil
 }
 
 // GetWorkingChanges returns all working-tree and staged changes in a unified list.
@@ -87,6 +129,15 @@ func GetWorkingFileDiff(path, filePath, oldPath, status string, ignoreWhitespace
 	hasHead := true
 	if _, err := runGit(context.Background(), path, "rev-parse", "--verify", "HEAD"); err != nil {
 		hasHead = false
+	}
+	return GetWorkingFileDiffWithHead(path, filePath, oldPath, status, hasHead, ignoreWhitespace, forceLoad)
+}
+
+// GetWorkingFileDiffWithHead computes a working-tree file diff when the caller
+// already knows whether HEAD exists, avoiding a redundant `rev-parse --verify HEAD`.
+func GetWorkingFileDiffWithHead(path, filePath, oldPath, status string, hasHead, ignoreWhitespace, forceLoad bool) (DiffResult, error) {
+	if status == "?" {
+		return BuildUntrackedFileDiff(path, filePath, forceLoad)
 	}
 
 	args := []string{"diff"}
@@ -128,11 +179,6 @@ func GetCommits(path string, skip, limit int, query string) ([]CommitSummary, er
 		skip = 0
 	}
 
-	// Unborn HEAD has no commits; return empty slice cleanly.
-	if _, err := runGit(context.Background(), path, "rev-parse", "--verify", "HEAD"); err != nil {
-		return []CommitSummary{}, nil
-	}
-
 	args := []string{
 		"log",
 		"--date-order",
@@ -146,21 +192,23 @@ func GetCommits(path string, skip, limit int, query string) ([]CommitSummary, er
 
 	out, err := runGit(context.Background(), path, args...)
 	if err != nil {
+		// Unborn HEAD has no commits; return empty slice cleanly without a separate rev-parse probe.
+		var gitErr *GitError
+		if errors.As(err, &gitErr) && strings.Contains(gitErr.Stderr, "does not have any commits yet") {
+			return []CommitSummary{}, nil
+		}
 		return nil, err
 	}
 
 	commits := parseCommitLog(out)
 	if len(commits) > 0 {
-		isDetached := false
-		if _, symErr := runGit(context.Background(), path, "symbolic-ref", "--short", "HEAD"); symErr != nil {
-			isDetached = true
-		}
-		sync := GetSyncStatus(path, true, isDetached)
-		unpushed := getUnpushedHashes(path, sync)
-		if len(unpushed) > 0 {
-			for i := range commits {
-				if _, ok := unpushed[commits[i].Hash]; ok {
-					commits[i].Unpushed = true
+		if _, symErr := runGit(context.Background(), path, "symbolic-ref", "--short", "HEAD"); symErr == nil {
+			unpushed := getUnpushedHashesFast(path)
+			if len(unpushed) > 0 {
+				for i := range commits {
+					if _, ok := unpushed[commits[i].Hash]; ok {
+						commits[i].Unpushed = true
+					}
 				}
 			}
 		}

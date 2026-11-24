@@ -370,3 +370,54 @@ func TestGetCommitFileDiffBoundedBailout(t *testing.T) {
 		t.Fatalf("expected +%d additions with forceLoad, got %+v", lines, forced)
 	}
 }
+
+func TestGetRepoSnapshotMatchesChangesAndDetached(t *testing.T) {
+	repo := t.TempDir()
+	runTestGit(t, repo, "init", "-b", "main")
+
+	// Unborn HEAD snapshot.
+	snap, err := GetRepoSnapshot(repo)
+	if err != nil {
+		t.Fatalf("GetRepoSnapshot unborn failed: %v", err)
+	}
+	if snap.Info.HasCommits || snap.Info.Branch != "main" || snap.Info.ChangedCount != 0 || len(snap.Changes) != 0 {
+		t.Fatalf("unexpected unborn snapshot: %+v", snap)
+	}
+
+	writeTestFile(t, repo, "a.txt", "line1\n")
+	runTestGit(t, repo, "add", "a.txt")
+	runTestGit(t, repo, "commit", "-m", "feat: init")
+	headOID := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "--short=7", "HEAD"))
+
+	// Rename + untracked file.
+	runTestGit(t, repo, "mv", "a.txt", "b.txt")
+	writeTestFile(t, repo, "untracked.txt", "hello\n")
+
+	snap, err = GetRepoSnapshot(repo)
+	if err != nil {
+		t.Fatalf("GetRepoSnapshot failed: %v", err)
+	}
+	wantChanges, err := GetWorkingChanges(repo)
+	if err != nil {
+		t.Fatalf("GetWorkingChanges failed: %v", err)
+	}
+	if len(snap.Changes) != len(wantChanges) || snap.Info.ChangedCount != len(wantChanges) {
+		t.Fatalf("snapshot changes %+v != working changes %+v", snap.Changes, wantChanges)
+	}
+	for i := range wantChanges {
+		if snap.Changes[i] != wantChanges[i] {
+			t.Fatalf("change[%d] mismatch: snapshot=%+v want=%+v", i, snap.Changes[i], wantChanges[i])
+		}
+	}
+
+	// Detached HEAD snapshot.
+	runTestGit(t, repo, "commit", "-am", "feat: move")
+	runTestGit(t, repo, "checkout", "--detach", "HEAD~1")
+	detSnap, err := GetRepoSnapshot(repo)
+	if err != nil {
+		t.Fatalf("GetRepoSnapshot detached failed: %v", err)
+	}
+	if !detSnap.Info.IsDetached || !detSnap.Info.HasCommits || detSnap.Info.Branch != "HEAD detached at "+headOID {
+		t.Fatalf("unexpected detached snapshot info: %+v (want short=%s)", detSnap.Info, headOID)
+	}
+}

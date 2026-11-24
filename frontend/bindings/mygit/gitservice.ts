@@ -17,6 +17,10 @@ import * as git$0 from "./internal/git/models.js";
 // @ts-ignore: Unused imports
 import * as store$0 from "./internal/store/models.js";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as $models from "./models.js";
+
 export function AddRepo(path: string): $CancellablePromise<git$0.RepoInfo> {
     return $Call.ByID(3774537376, path);
 }
@@ -51,6 +55,14 @@ export function GetIncomingCommits(path: string): $CancellablePromise<git$0.Comm
 
 export function GetRepoInfo(path: string): $CancellablePromise<git$0.RepoInfo> {
     return $Call.ByID(2737712971, path);
+}
+
+export function GetRepoSnapshot(path: string): $CancellablePromise<git$0.RepoSnapshot> {
+    return $Call.ByID(3938226599, path);
+}
+
+export function GetStartupSnapshot(): $CancellablePromise<$models.StartupSnapshot> {
+    return $Call.ByID(3550091820);
 }
 
 export function GetWorkingChanges(path: string): $CancellablePromise<git$0.ChangedFile[] | null> {

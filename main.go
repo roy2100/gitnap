@@ -117,6 +117,7 @@ func main() {
 	})
 
 	gitService := NewGitService(repoStore)
+	gitService.prewarmStartup(cfg)
 
 	app := application.New(application.Options{
 		Name:        "Mygit",

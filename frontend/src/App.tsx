@@ -191,12 +191,18 @@ export function App() {
   const commitsSeqRef = useRef(0);
   const detailSeqRef = useRef(0);
   const diffSeqRef = useRef(0);
-  const lastRefreshMsRef = useRef(0);
+  const lastRefreshMsRef = useRef(Date.now());
+  const isRefreshingRef = useRef(false);
+  const skipNextRepoLoadPathRef = useRef("");
+  const skipNextDiffKeyRef = useRef("");
+  const lastLoadedCommitFilterRef = useRef<string | null>(null);
 
   const historyListRef = useRef<HTMLDivElement>(null);
   const commitFilesListRef = useRef<HTMLDivElement>(null);
 
   // Keep latest selections in refs for clean refresh reads without effect loops.
+  const activeTabRef = useRef<SidebarTab>(activeTab);
+  activeTabRef.current = activeTab;
   const selectedChangeRef = useRef<ChangedFile | null>(null);
   selectedChangeRef.current = selectedChange;
   const selectedCommitHashRef = useRef("");
@@ -405,6 +411,58 @@ export function App() {
     []
   );
 
+  const loadSecondaryRepoData = useCallback(
+    async (
+      repoPath: string,
+      info: RepoInfo,
+      query: string,
+      preserveSelection: boolean,
+      seq: number
+    ) => {
+      lastLoadedCommitFilterRef.current = query;
+      const shouldFetchIncoming = (info.sync?.behind ?? 0) > 0;
+      if (!shouldFetchIncoming) {
+        setIncomingCommits([]);
+      }
+
+      const [branches, incoming, commitList] = await Promise.all([
+        GitService.ListBranches(repoPath),
+        shouldFetchIncoming
+          ? GitService.GetIncomingCommits(repoPath)
+          : Promise.resolve([]),
+        GitService.GetCommits(repoPath, 0, COMMIT_PAGE_SIZE, query),
+      ]);
+      if (seq !== repoSeqRef.current) return "";
+
+      const safeIncoming = incoming ?? [];
+      const safeCommits = commitList ?? [];
+      const incomingSet = new Set(safeIncoming.map((c) => c.hash));
+
+      // Synchronize commit list state with monotonic guard.
+      const cSeq = ++commitsSeqRef.current;
+      if (cSeq === commitsSeqRef.current) {
+        setCommits(safeCommits);
+        setHasMoreCommits(safeCommits.length === COMMIT_PAGE_SIZE);
+      }
+
+      setBranchList(branches ?? null);
+      setIncomingCommits(safeIncoming);
+
+      const curHash = selectedCommitHashRef.current;
+      const keepCurHash =
+        preserveSelection &&
+        Boolean(curHash) &&
+        (safeCommits.some((c) => c.hash === curHash) ||
+          incomingSet.has(curHash));
+      const nextHash = keepCurHash
+        ? curHash
+        : (safeCommits[0]?.hash ?? safeIncoming[0]?.hash ?? "");
+      setSelectedCommitHash(nextHash);
+      return nextHash;
+    },
+    []
+  );
+
   const loadRepositoryData = useCallback(
     async (repoPath: string, query: string, preserveSelection: boolean) => {
       const seq = ++repoSeqRef.current;
@@ -420,38 +478,23 @@ export function App() {
         setCommitDetail(null);
         setSelectedCommitFile(null);
         setDiff(null);
+        lastLoadedCommitFilterRef.current = null;
         return null;
       }
 
+      lastRefreshMsRef.current = Date.now();
+      isRefreshingRef.current = true;
       setIsRefreshing(true);
       setAppError("");
       try {
-        const [info, workingChanges, branches, incoming, commitList] =
-          await Promise.all([
-            GitService.GetRepoInfo(repoPath),
-            GitService.GetWorkingChanges(repoPath),
-            GitService.ListBranches(repoPath),
-            GitService.GetIncomingCommits(repoPath),
-            GitService.GetCommits(repoPath, 0, COMMIT_PAGE_SIZE, query),
-          ]);
+        const snap = await GitService.GetRepoSnapshot(repoPath);
         if (seq !== repoSeqRef.current) return null;
 
-        const safeChanges = workingChanges ?? [];
-        const safeIncoming = incoming ?? [];
-        const safeCommits = commitList ?? [];
-        const incomingSet = new Set(safeIncoming.map((c) => c.hash));
-
-        // Synchronize commit list state with monotonic guard.
-        const cSeq = ++commitsSeqRef.current;
-        if (cSeq === commitsSeqRef.current) {
-          setCommits(safeCommits);
-          setHasMoreCommits(safeCommits.length === COMMIT_PAGE_SIZE);
-        }
+        const info = snap.info;
+        const safeChanges = snap.changes ?? [];
 
         setRepoInfo(info);
-        setBranchList(branches ?? null);
         setChanges(safeChanges);
-        setIncomingCommits(safeIncoming);
         setLastRefreshedAt(new Date());
         lastRefreshMsRef.current = Date.now();
 
@@ -477,16 +520,24 @@ export function App() {
             : (safeChanges[0] ?? null);
         setSelectedChange(nextChange);
 
-        const curHash = selectedCommitHashRef.current;
-        const keepCurHash =
-          preserveSelection &&
-          Boolean(curHash) &&
-          (safeCommits.some((c) => c.hash === curHash) ||
-            incomingSet.has(curHash));
-        const nextHash = keepCurHash
-          ? curHash
-          : (safeCommits[0]?.hash ?? safeIncoming[0]?.hash ?? "");
-        setSelectedCommitHash(nextHash);
+        const secondaryPromise = loadSecondaryRepoData(
+          repoPath,
+          info,
+          query,
+          preserveSelection,
+          seq
+        ).catch((err) => {
+          if (seq === repoSeqRef.current) {
+            setAppError(formatError(err));
+          }
+          return "";
+        });
+
+        let nextHash = "";
+        if (activeTabRef.current === "history") {
+          nextHash = await secondaryPromise;
+          if (seq !== repoSeqRef.current) return null;
+        }
 
         return { nextChange, nextHash };
       } catch (err) {
@@ -495,17 +546,19 @@ export function App() {
         return null;
       } finally {
         if (seq === repoSeqRef.current) {
+          isRefreshingRef.current = false;
           setIsRefreshing(false);
         }
       }
     },
-    []
+    [loadSecondaryRepoData]
   );
 
-  // Initial startup load.
+  // Initial startup load using Go-prewarmed snapshot (single IPC round-trip).
   useEffect(() => {
-    GitService.ListRepos()
-      .then((cfg) => {
+    GitService.GetStartupSnapshot()
+      .then((snap) => {
+        const cfg = snap.config;
         const savedViewMode: DiffViewMode =
           cfg.diffViewMode === "split" ? "split" : "unified";
         const savedIgnoreWhitespace = Boolean(cfg.ignoreWhitespace);
@@ -517,37 +570,93 @@ export function App() {
         const repoList = cfg.repos ?? [];
         setRepos(repoList);
         const initialPath =
-          cfg.activeRepo || (repoList.length > 0 ? repoList[0].path : "");
-        setActiveRepoPath(initialPath);
+          snap.activeRepo ||
+          cfg.activeRepo ||
+          (repoList.length > 0 ? repoList[0].path : "");
+
+        if (snap.error) {
+          setAppError(snap.error);
+        }
+
+        if (initialPath && snap.repoInfo) {
+          const seq = ++repoSeqRef.current;
+          const safeChanges = snap.changes ?? [];
+          const firstChange = safeChanges[0] ?? null;
+
+          skipNextRepoLoadPathRef.current = initialPath;
+          lastLoadedCommitFilterRef.current = "";
+          lastRefreshMsRef.current = Date.now();
+
+          setRepoInfo(snap.repoInfo);
+          setChanges(safeChanges);
+          setSelectedChange(firstChange);
+          setLastRefreshedAt(new Date());
+
+          if (snap.firstDiff && snap.firstDiffKey && firstChange) {
+            const wsFlag = savedIgnoreWhitespace ? "w" : "";
+            skipNextDiffKeyRef.current = `${initialPath}\0${snap.firstDiffKey}\0${wsFlag}\0`;
+            setDiff(snap.firstDiff);
+            setDiffError("");
+            setDiffLoading(false);
+          }
+
+          setActiveRepoPath(initialPath);
+
+          // Load branches, commits, and (when behind > 0) incoming commits in background.
+          loadSecondaryRepoData(
+            initialPath,
+            snap.repoInfo,
+            "",
+            false,
+            seq
+          ).catch((err) => {
+            if (seq === repoSeqRef.current) {
+              setAppError(formatError(err));
+            }
+          });
+        } else {
+          setActiveRepoPath(initialPath);
+        }
+
+        if (typeof performance !== "undefined" && performance.mark) {
+          performance.mark("mygit:startup-hydrated");
+        }
       })
       .catch((err) => {
         setAppError(formatError(err));
       });
-  }, []);
+  }, [loadSecondaryRepoData]);
 
   // Load repository when activeRepoPath changes.
   useEffect(() => {
     if (!activeRepoPath) return;
+    if (skipNextRepoLoadPathRef.current === activeRepoPath) {
+      skipNextRepoLoadPathRef.current = "";
+      return;
+    }
     loadRepositoryData(activeRepoPath, "", false);
   }, [activeRepoPath, loadRepositoryData]);
 
-  // Reload commit list only when debouncedCommitFilter changes.
+  // Reload commit list only when debouncedCommitFilter actually changes from what was loaded.
   useEffect(() => {
     if (!activeRepoPath) return;
+    if (debouncedCommitFilter === lastLoadedCommitFilterRef.current) return;
+    lastLoadedCommitFilterRef.current = debouncedCommitFilter;
     loadCommitsList(activeRepoPath, debouncedCommitFilter, false).catch((err) => {
       setAppError(formatError(err));
     });
   }, [activeRepoPath, debouncedCommitFilter, loadCommitsList]);
 
-  // Fetch commit detail when selectedCommitHash changes.
+  // Fetch commit detail only when the History tab is active.
   useEffect(() => {
+    if (activeTab !== "history") return;
     if (!activeRepoPath || !selectedCommitHash) {
       setCommitDetail(null);
       setSelectedCommitFile(null);
       return;
     }
     loadCommitDetail(activeRepoPath, selectedCommitHash);
-  }, [activeRepoPath, selectedCommitHash, loadCommitDetail]);
+  }, [activeRepoPath, activeTab, selectedCommitHash, loadCommitDetail]);
 
   // Fetch diff whenever active tab, selected file, whitespace option, or forceLoad changes.
   // The commitDetail.hash guard kills the wasted GetCommitFileDiff that would
@@ -557,6 +666,13 @@ export function App() {
   useEffect(() => {
     if (!activeRepoPath) return;
     if (activeTab === "changes") {
+      if (selectedChange) {
+        const key = `${activeRepoPath}\0${changeFileKey(selectedChange)}\0${ignoreWhitespace ? "w" : ""}\0${forceLoadDiff ? "force" : ""}`;
+        if (skipNextDiffKeyRef.current === key) {
+          skipNextDiffKeyRef.current = "";
+          return;
+        }
+      }
       loadWorkingDiff(
         activeRepoPath,
         selectedChange,
@@ -623,10 +739,10 @@ export function App() {
     loadCommitDetail,
   ]);
 
-  // Auto-refresh on window focus (throttled to avoid double-triggering after dialogs).
+  // Auto-refresh on window focus (throttled to avoid double-triggering after startup/dialogs).
   useEffect(() => {
     const onFocus = () => {
-      if (!activeRepoPath || addModalOpen || branchToDelete !== null) return;
+      if (!activeRepoPath || addModalOpen || branchToDelete !== null || isRefreshingRef.current) return;
       if (Date.now() - lastRefreshMsRef.current < 2000) return;
       handleRefresh();
     };
@@ -825,6 +941,7 @@ export function App() {
         const nextActive = cfg.activeRepo || "";
         setActiveRepoPath(nextActive);
         if (!nextActive) {
+          lastLoadedCommitFilterRef.current = null;
           setRepoInfo(null);
           setBranchList(null);
           setChanges([]);

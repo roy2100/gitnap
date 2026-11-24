@@ -21,6 +21,125 @@ const (
 	minInlineCommonNonWS   = 3  // minimum matched non-whitespace runes
 )
 
+// ParsedStatusV2 represents the branch headers and file entries emitted by
+// `git status --porcelain=v2 --branch -z -uall`.
+type ParsedStatusV2 struct {
+	BranchOID  string
+	BranchHead string
+	Upstream   string
+	Ahead      int
+	Behind     int
+	Changes    []ChangedFile
+}
+
+func normalizeV2StatusByte(b byte) byte {
+	if b == '.' {
+		return ' '
+	}
+	return b
+}
+
+// ParseStatusPorcelainV2Z parses `git status --porcelain=v2 --branch -z -uall` output.
+func ParseStatusPorcelainV2Z(data []byte) ParsedStatusV2 {
+	res := ParsedStatusV2{
+		Changes: []ChangedFile{},
+	}
+	if len(data) == 0 {
+		return res
+	}
+
+	tokens := bytes.Split(data, []byte{0})
+	for i := 0; i < len(tokens); i++ {
+		if len(tokens[i]) == 0 {
+			continue
+		}
+		tok := string(tokens[i])
+
+		switch {
+		case strings.HasPrefix(tok, "# "):
+			switch {
+			case strings.HasPrefix(tok, "# branch.oid "):
+				res.BranchOID = strings.TrimPrefix(tok, "# branch.oid ")
+			case strings.HasPrefix(tok, "# branch.head "):
+				res.BranchHead = strings.TrimPrefix(tok, "# branch.head ")
+			case strings.HasPrefix(tok, "# branch.upstream "):
+				res.Upstream = strings.TrimPrefix(tok, "# branch.upstream ")
+			case strings.HasPrefix(tok, "# branch.ab "):
+				ab := strings.Fields(strings.TrimPrefix(tok, "# branch.ab "))
+				if len(ab) >= 2 {
+					res.Ahead, _ = strconv.Atoi(strings.TrimPrefix(ab[0], "+"))
+					res.Behind, _ = strconv.Atoi(strings.TrimPrefix(ab[1], "-"))
+				}
+			}
+
+		case strings.HasPrefix(tok, "1 "):
+			fields := strings.SplitN(tok, " ", 9)
+			if len(fields) < 9 || len(fields[1]) < 2 {
+				continue
+			}
+			x := normalizeV2StatusByte(fields[1][0])
+			y := normalizeV2StatusByte(fields[1][1])
+			res.Changes = append(res.Changes, ChangedFile{
+				Path:      fields[8],
+				Status:    deriveUnifiedStatus(x, y),
+				Staged:    x != ' ' && x != '?' && x != '!',
+				Unstaged:  y != ' ' && y != '?' && y != '!',
+				RawStatus: string([]byte{x, y}),
+			})
+
+		case strings.HasPrefix(tok, "2 "):
+			fields := strings.SplitN(tok, " ", 10)
+			if len(fields) < 10 || len(fields[1]) < 2 {
+				continue
+			}
+			x := normalizeV2StatusByte(fields[1][0])
+			y := normalizeV2StatusByte(fields[1][1])
+			oldPath := ""
+			if i+1 < len(tokens) {
+				oldPath = string(tokens[i+1])
+				i++
+			}
+			res.Changes = append(res.Changes, ChangedFile{
+				Path:      fields[9],
+				OldPath:   oldPath,
+				Status:    deriveUnifiedStatus(x, y),
+				Staged:    x != ' ' && x != '?' && x != '!',
+				Unstaged:  y != ' ' && y != '?' && y != '!',
+				RawStatus: string([]byte{x, y}),
+			})
+
+		case strings.HasPrefix(tok, "u "):
+			fields := strings.SplitN(tok, " ", 11)
+			if len(fields) < 11 || len(fields[1]) < 2 {
+				continue
+			}
+			x := normalizeV2StatusByte(fields[1][0])
+			y := normalizeV2StatusByte(fields[1][1])
+			res.Changes = append(res.Changes, ChangedFile{
+				Path:      fields[10],
+				Status:    deriveUnifiedStatus(x, y),
+				Staged:    x != ' ' && x != '?' && x != '!',
+				Unstaged:  y != ' ' && y != '?' && y != '!',
+				RawStatus: string([]byte{x, y}),
+			})
+
+		case strings.HasPrefix(tok, "? "):
+			res.Changes = append(res.Changes, ChangedFile{
+				Path:      tok[2:],
+				Status:    "?",
+				Staged:    false,
+				Unstaged:  false,
+				RawStatus: "??",
+			})
+
+		case strings.HasPrefix(tok, "! "):
+			continue
+		}
+	}
+
+	return res
+}
+
 // ParseStatusPorcelainZ parses `git status --porcelain=v1 -z -uall` output.
 func ParseStatusPorcelainZ(data []byte) []ChangedFile {
 	if len(data) == 0 {

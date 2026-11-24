@@ -65,23 +65,16 @@ func detectRemote(top string) string {
 	return first
 }
 
-func getUnpushedHashes(top string, sync SyncStatus) map[string]struct{} {
-	var args []string
-	switch {
-	case sync.HasUpstream:
-		if sync.Ahead == 0 {
+func getUnpushedHashesFast(top string) map[string]struct{} {
+	out, err := runGit(context.Background(), top, "rev-list", "@{u}..HEAD")
+	if err != nil {
+		if detectRemote(top) == "" {
 			return nil
 		}
-		args = []string{"rev-list", "@{u}..HEAD"}
-	case sync.Remote != "":
-		args = []string{"rev-list", "HEAD", "--not", "--remotes"}
-	default:
-		return nil
-	}
-
-	out, err := runGit(context.Background(), top, args...)
-	if err != nil {
-		return nil
+		out, err = runGit(context.Background(), top, "rev-list", "HEAD", "--not", "--remotes")
+		if err != nil {
+			return nil
+		}
 	}
 
 	hashes := make(map[string]struct{})
@@ -97,7 +90,7 @@ func getUnpushedHashes(top string, sync SyncStatus) map[string]struct{} {
 // GetIncomingCommits lists commits present on the upstream tracking branch that
 // have not yet been merged/pulled into HEAD (HEAD..@{u}).
 func GetIncomingCommits(path string) ([]CommitSummary, error) {
-	top, err := ValidateRepo(path)
+	top, err := resolveRepoRoot(path)
 	if err != nil {
 		return nil, err
 	}
