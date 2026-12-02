@@ -71,11 +71,11 @@ export function CommitDetailPane({
   const [bodyExpanded, setBodyExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  // Virtualized changed-files list (fixed 30px rows like .file-row elsewhere).
+  // Virtualized changed-files list (2-line file rows with comfortable padding).
   const filesVirtualizer = useVirtualizer({
     count: detail?.files?.length ?? 0,
     getScrollElement: () => filesListRef.current,
-    estimateSize: () => 30,
+    estimateSize: () => 48,
     overscan: 20,
   });
 
@@ -249,7 +249,7 @@ export function CommitDetailPane({
 
       <div className="history-split">
         <div className="commit-files-pane" style={{ width: filesPaneWidth }}>
-          <div className="pane-subheader pane-subheader-centered">
+          <div className="pane-subheader">
             <span>{fileCountLabel}</span>
           </div>
 
@@ -299,9 +299,9 @@ export function CommitDetailPane({
                         onSelectFile(file);
                       }}
                     >
-                      <div className="file-path-full">
-                        {dir && <span className="file-dir">{dir}</span>}
+                      <div className="file-path-stack">
                         <span className="file-basename">{base}</span>
+                        <span className="file-dir">{dir ? dir.replace(/\/$/, "") : "/"}</span>
                       </div>
                       <StatusBadge status={file.status} />
                     </div>

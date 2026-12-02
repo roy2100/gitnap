@@ -98,7 +98,7 @@ export function TopBar({
   isRefreshing,
   syncAction,
   lastRefreshedAt,
-  sidebarWidth,
+  sidebarWidth: _sidebarWidth,
   onSelectRepo,
   onRemoveRepo,
   onOpenAddRepo,
@@ -249,25 +249,17 @@ export function TopBar({
 
   return (
     <header className="topbar-shell">
-      <div className="titlebar-strip" aria-hidden="true" />
       <div className="topbar">
-        <div
-          className="topbar-item topbar-item-repo"
-          ref={containerRef}
-          style={{ width: sidebarWidth + 1 }}
-        >
+        <div className="topbar-item" ref={containerRef}>
           <button
             type="button"
-            className="topbar-btn topbar-btn-repo"
+            className="topbar-pill topbar-pill-repo"
             onClick={() => setMenuOpen((prev) => !prev)}
             title={activeRepoPath || "Select or add a local repository"}
           >
-            <FolderGit2 size={16} className="topbar-icon" />
-            <div className="topbar-meta">
-              <span className="topbar-label">Current Repository</span>
-              <span className="topbar-value">{repoDisplayName}</span>
-            </div>
-            <ChevronDown size={14} className="topbar-chevron" />
+            <FolderGit2 size={15} className="topbar-icon" />
+            <span className="topbar-value">{repoDisplayName}</span>
+            <ChevronDown size={13} className="topbar-chevron" />
           </button>
 
           {menuOpen && (
@@ -353,17 +345,14 @@ export function TopBar({
         <div className="topbar-item" ref={branchContainerRef}>
           <button
             type="button"
-            className="topbar-btn topbar-btn-branch"
+            className="topbar-pill topbar-pill-branch"
             title={branchDisplay}
             disabled={!activeRepoPath}
             onClick={() => setBranchOpen((prev) => !prev)}
           >
-            <GitBranch size={16} className="topbar-icon" />
-            <div className="topbar-meta">
-              <span className="topbar-label">Current Branch</span>
-              <span className="topbar-value">{branchDisplay}</span>
-            </div>
-            <ChevronDown size={14} className="topbar-chevron" />
+            <GitBranch size={14} className="topbar-icon" />
+            <span className="topbar-value">{branchDisplay}</span>
+            <ChevronDown size={13} className="topbar-chevron" />
           </button>
 
           {branchOpen && (
@@ -377,7 +366,7 @@ export function TopBar({
                   ref={branchSearchInputRef}
                   type="text"
                   className="text-input"
-                  placeholder="Filter"
+                  placeholder="Filter branches..."
                   value={branchFilter}
                   onChange={(e) => setBranchFilter(e.target.value)}
                 />
@@ -438,21 +427,23 @@ export function TopBar({
           )}
         </div>
 
+        <div className="topbar-spacer" />
+
         {activeRepoPath && hasRemote && (
-          <div className="topbar-item topbar-sync-group">
-            <button
-              type="button"
-              className="topbar-btn topbar-btn-sync"
-              onClick={syncHandler}
-              disabled={syncAction !== null}
-              title={syncTooltip}
-            >
-              <SyncIcon
-                size={15}
-                className={`topbar-icon${syncAction !== null && !showMiniFetch ? " spin" : ""}`}
-              />
-              <div className="topbar-meta">
-                <span className="topbar-value" style={{ fontSize: "12px" }}>
+          <div className="topbar-item">
+            <div className="topbar-sync-group">
+              <button
+                type="button"
+                className="topbar-sync-btn"
+                onClick={syncHandler}
+                disabled={syncAction !== null}
+                title={`${syncTooltip} (${syncSub})`}
+              >
+                <SyncIcon
+                  size={14}
+                  className={`topbar-icon${syncAction !== null && !showMiniFetch ? " spin" : ""}`}
+                />
+                <span className="topbar-value">
                   {syncAction === "pull"
                     ? "Pulling..."
                     : syncAction === "push"
@@ -461,64 +452,56 @@ export function TopBar({
                         ? "Fetching..."
                         : syncTitle}
                 </span>
-                <span className="topbar-label">{syncSub}</span>
-              </div>
-              {sync && (sync.ahead > 0 || sync.behind > 0) && (
-                <span className="topbar-sync-badges">
-                  {sync.behind > 0 && (
-                    <span className="sync-badge sync-badge-behind">
-                      ↓{sync.behind}
-                    </span>
-                  )}
-                  {sync.ahead > 0 && (
-                    <span className="sync-badge sync-badge-ahead">
-                      ↑{sync.ahead}
-                    </span>
-                  )}
-                </span>
-              )}
-            </button>
-
-            {showMiniFetch && (
-              <button
-                type="button"
-                className="topbar-btn topbar-btn-fetch-mini"
-                onClick={onFetch}
-                disabled={syncAction !== null}
-                title={`Fetch ${remoteName}`}
-                aria-label={`Fetch ${remoteName}`}
-              >
-                <ArrowDownUp
-                  size={14}
-                  className={`topbar-icon${syncAction === "fetch" ? " spin" : ""}`}
-                />
+                {sync && (sync.ahead > 0 || sync.behind > 0) && (
+                  <span className="topbar-sync-badges">
+                    {sync.ahead > 0 && (
+                      <span className="sync-badge sync-badge-ahead">
+                        ↑ {sync.ahead}
+                      </span>
+                    )}
+                    {sync.behind > 0 && (
+                      <span className="sync-badge sync-badge-behind">
+                        ↓ {sync.behind}
+                      </span>
+                    )}
+                  </span>
+                )}
               </button>
-            )}
+
+              {showMiniFetch && (
+                <button
+                  type="button"
+                  className="topbar-btn-fetch-mini"
+                  onClick={onFetch}
+                  disabled={syncAction !== null}
+                  title={`Fetch ${remoteName}`}
+                  aria-label={`Fetch ${remoteName}`}
+                >
+                  <ArrowDownUp
+                    size={13}
+                    className={syncAction === "fetch" ? "spin" : undefined}
+                  />
+                </button>
+              )}
+            </div>
           </div>
         )}
 
         <div className="topbar-item">
           <button
             type="button"
-            className="topbar-btn topbar-btn-refresh"
+            className="topbar-icon-btn"
             onClick={onRefresh}
             disabled={!activeRepoPath || isRefreshing}
-            title="Refresh repository status and history (Cmd+R)"
+            title={`Refresh repository status and history (${refreshSubtitle})`}
+            aria-label="Refresh repository"
           >
             <RefreshCw
               size={15}
-              className={`topbar-icon${isRefreshing ? " spin" : ""}`}
+              className={isRefreshing ? "spin" : undefined}
             />
-            <div className="topbar-meta">
-              <span className="topbar-value" style={{ fontSize: "12px" }}>
-                Refresh
-              </span>
-              <span className="topbar-label">{refreshSubtitle}</span>
-            </div>
           </button>
         </div>
-
-        <div className="topbar-spacer" />
       </div>
     </header>
   );

@@ -1,64 +1,83 @@
 :root {
-  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, "Segoe UI", sans-serif;
+  --font-mono: "SF Mono", SFMono-Regular, ui-monospace, Menlo, Consolas, "Liberation Mono", monospace;
 
-  --font-size-xs: 9px;
-  --font-size-sm: 11px;
-  --font-size: 12px;
-  --font-size-md: 14px;
+  --font-size-xs: 10.5px;
+  --font-size-sm: 11.5px;
+  --font-size: 13px;
+  --font-size-md: 15px;
+  --font-size-code: 12.5px;
 
   --font-weight-regular: 400;
+  --font-weight-medium: 500;
   --font-weight-semibold: 600;
 
-  /* Dark titlebar (GitHub Desktop style) */
-  --topbar-bg: #24292e;
-  --topbar-hover: #32383f;
-  --topbar-active: #3b434b;
-  --topbar-border: #3a4149;
-  --topbar-text: #ffffff;
-  --topbar-muted: #a8b1bc;
+  /* Unified light macOS topbar */
+  --topbar-bg: #f8fafc;
+  --topbar-pill-bg: #ffffff;
+  --topbar-pill-hover: #f1f5f9;
+  --topbar-branch-bg: #e8f3fc;
+  --topbar-branch-hover: #dbeeff;
+  --topbar-branch-fg: #0369a1;
+  --topbar-border: #e5ebf1;
+  --topbar-text: #181c20;
+  --topbar-muted: #64748b;
 
-  /* Light workspace */
+  /* Airy light workspace surfaces */
   --bg-primary: #ffffff;
-  --bg-secondary: #f6f8fa;
-  --bg-tertiary: #eaeef2;
-  --bg-selected: #dbe7f6;
-  --bg-selected-muted: #eaeef2;
-  --bg-hover: #f3f4f6;
+  --bg-sidebar: #f6f8fb;
+  --bg-files-pane: #fafbfd;
+  --bg-secondary: #f8fafc;
+  --bg-tertiary: #eef2f7;
+  --bg-hover: #edf2f7;
+  --bg-selected: #e6f3fd;
+  --bg-selected-focused: #dceefb;
+  --bg-selected-muted: #edf2f7;
 
-  --border-primary: #c5cdd5;
-  --border-subtle: #dfe5ec;
+  /* Hairline borders */
+  --border-primary: #e2e8f0;
+  --border-subtle: #edf1f6;
 
-  --text-primary: #1b1f24;
-  --text-secondary: #424a53;
-  --text-muted: #57606a;
+  /* Crisp readable typography */
+  --text-primary: #181c20;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
 
-  --accent: #0969da;
-  --accent-hover: #0860ca;
-  --accent-subtle: #ddf4ff;
+  /* Calm sky-blue primary accent */
+  --accent: #006596;
+  --accent-bright: #0284c7;
+  --accent-hover: #00547d;
+  --accent-subtle: #e0f2fe;
 
-  --success-fg: #1a7f37;
-  --danger-fg: #cf222e;
-  --warning-fg: #9a6700;
+  /* Semantic colors */
+  --success-fg: #15803d;
+  --success-bg: #dcfce7;
+  --danger-fg: #be123c;
+  --danger-bg: #ffe4e6;
+  --warning-fg: #b45309;
+  --warning-bg: #fef3c7;
 
-  /* Diff palette */
-  --diff-add-bg: #e6ffec;
-  --diff-add-gutter: #ccffd8;
-  --diff-add-inline: #94e8a8;
+  /* Low-glare botanical-mint & soft-rose Diff palette */
+  --diff-add-bg: #ecfdf3;
+  --diff-add-gutter: #e0f8e9;
+  --diff-add-inline: #a7f3c4;
 
-  --diff-del-bg: #ffebe9;
-  --diff-del-gutter: #ffd7d5;
-  --diff-del-inline: #ffaba8;
+  --diff-del-bg: #fef2f2;
+  --diff-del-gutter: #fee2e2;
+  --diff-del-inline: #fecaca;
 
-  --diff-hunk-bg: #ddf4ff;
-  --diff-hunk-gutter: #cce7ff;
-  --diff-hunk-fg: #3c4652;
+  --diff-hunk-bg: #f1f6fb;
+  --diff-hunk-gutter: #e7f0f8;
+  --diff-hunk-fg: #475569;
 
-  --diff-empty-bg: #f6f8fa;
+  --diff-empty-bg: #f8fafc;
 
-  --diff-search-match-bg: #ffea7f;
-  --diff-search-active-bg: #9ccaff;
+  --diff-search-match-bg: #fef08a;
+  --diff-search-active-bg: #93c5fd;
 
-  --shadow-popover: 0 8px 24px rgba(31, 35, 40, 0.14), 0 0 0 1px rgba(31, 35, 40, 0.08);
-  --shadow-modal: 0 16px 48px rgba(31, 35, 40, 0.24), 0 0 0 1px rgba(31, 35, 40, 0.1);
+  /* Soft native elevations */
+  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.05), 0 0 0 1px rgba(15, 23, 42, 0.06);
+  --shadow-pill: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-popover: 0 10px 28px rgba(15, 23, 42, 0.12), 0 0 0 1px rgba(15, 23, 42, 0.07);
+  --shadow-modal: 0 20px 56px rgba(15, 23, 42, 0.2), 0 0 0 1px rgba(15, 23, 42, 0.08);
 }

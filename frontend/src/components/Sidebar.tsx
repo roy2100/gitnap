@@ -135,7 +135,7 @@ export function Sidebar({
   const rowVirtualizer = useVirtualizer({
     count: commits.length,
     getScrollElement: () => historyListRef.current,
-    estimateSize: () => 52,
+    estimateSize: () => 56,
     overscan: 10,
   });
 
@@ -310,17 +310,18 @@ export function Sidebar({
 
           {changes.length > 0 && (
             <label className="changes-select-bar">
-              <input
-                ref={masterCheckboxRef}
-                type="checkbox"
-                className="file-checkbox"
-                checked={allChecked}
-                onChange={onToggleAllCheck}
-              />
-              <span>
-                {selectedCount === changes.length
-                  ? `${changes.length} changed file${changes.length === 1 ? "" : "s"}`
-                  : `${selectedCount} / ${changes.length} selected`}
+              <span className="changes-select-left">
+                <input
+                  ref={masterCheckboxRef}
+                  type="checkbox"
+                  className="file-checkbox"
+                  checked={allChecked}
+                  onChange={onToggleAllCheck}
+                />
+                <span>Select all</span>
+              </span>
+              <span className="changes-select-count">
+                {selectedCount} / {changes.length} files
               </span>
             </label>
           )}
@@ -370,9 +371,9 @@ export function Sidebar({
                       onClick={(e) => e.stopPropagation()}
                       onChange={() => onToggleFileCheck(key)}
                     />
-                    <div className="file-path-full">
-                      {dir && <span className="file-dir">{dir}</span>}
+                    <div className="file-path-stack">
                       <span className="file-basename">{base}</span>
+                      <span className="file-dir">{dir ? dir.replace(/\/$/, "") : "/"}</span>
                     </div>
                     {file.staged && (
                       <span
@@ -388,40 +389,48 @@ export function Sidebar({
             )}
           </div>
 
-          <form
-            className="commit-box"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (canCommit) onCommit();
-            }}
-          >
-            <input
-              type="text"
-              className="text-input commit-summary-input"
-              placeholder="Summary (required)"
-              value={commitSummary}
-              disabled={isCommitting}
-              onChange={(e) => onCommitSummaryChange(e.target.value)}
-              onKeyDown={handleCommitInputKeyDown}
-            />
-            <textarea
-              className="commit-desc-input"
-              rows={3}
-              placeholder="Description"
-              value={commitDescription}
-              disabled={isCommitting}
-              onChange={(e) => onCommitDescriptionChange(e.target.value)}
-              onKeyDown={handleCommitInputKeyDown}
-            />
-            <button
-              type="submit"
-              className="btn btn-primary commit-submit-btn"
-              disabled={!canCommit}
-              title="Commit selected changes (Cmd+Enter)"
+          <div className="commit-box-wrap">
+            <form
+              className="commit-box"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (canCommit) onCommit();
+              }}
             >
-              {isCommitting ? "Committing..." : commitButtonLabel}
-            </button>
-          </form>
+              <div className="commit-box-header">
+                <span className="commit-box-title">Commit</span>
+                <span className="commit-box-count">
+                  {selectedCount} {selectedCount === 1 ? "file" : "files"}
+                </span>
+              </div>
+              <input
+                type="text"
+                className="text-input commit-summary-input"
+                placeholder="Summary (required)"
+                value={commitSummary}
+                disabled={isCommitting}
+                onChange={(e) => onCommitSummaryChange(e.target.value)}
+                onKeyDown={handleCommitInputKeyDown}
+              />
+              <textarea
+                className="commit-desc-input"
+                rows={3}
+                placeholder="Add an optional extended description..."
+                value={commitDescription}
+                disabled={isCommitting}
+                onChange={(e) => onCommitDescriptionChange(e.target.value)}
+                onKeyDown={handleCommitInputKeyDown}
+              />
+              <button
+                type="submit"
+                className="btn btn-primary commit-submit-btn"
+                disabled={!canCommit}
+                title="Commit selected changes (Cmd+Enter)"
+              >
+                {isCommitting ? "Committing..." : commitButtonLabel}
+              </button>
+            </form>
+          </div>
         </>
       ) : (
         <>

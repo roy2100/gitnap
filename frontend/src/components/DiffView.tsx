@@ -369,7 +369,7 @@ export function DiffView({
     // heights measured for a different file at the same index.
     getItemKey: (index) => `${displayScrollKey}|${viewMode}|${index}`,
     estimateSize: (index) =>
-      activeRows[index]?.kind === "hunk-header" ? 26 : 20,
+      activeRows[index]?.kind === "hunk-header" ? 28 : 22,
     overscan: 25,
   });
 
@@ -630,11 +630,14 @@ export function DiffView({
         <div className="diff-filepath" title={pathDisplay}>
           {displayDiff && pathParts ? (
             <>
-              {displayDiff.oldPath && displayDiff.oldPath !== displayDiff.path && (
-                <span className="file-dir">{displayDiff.oldPath} → </span>
-              )}
-              {pathParts.dir && <span className="file-dir">{pathParts.dir}</span>}
-              <span className="file-basename">{pathParts.base}</span>
+              <FileCode2 size={14} className="diff-filepath-icon" aria-hidden="true" />
+              <span className="diff-filepath-text">
+                {displayDiff.oldPath && displayDiff.oldPath !== displayDiff.path && (
+                  <span className="file-dir">{displayDiff.oldPath} → </span>
+                )}
+                {pathParts.dir && <span className="file-dir">{pathParts.dir}</span>}
+                <span className="file-basename">{pathParts.base}</span>
+              </span>
             </>
           ) : (
             "Diff"
@@ -644,10 +647,27 @@ export function DiffView({
         <div className="diff-header-actions" ref={settingsRef}>
           {displayDiff && !displayDiff.isBinary && !displayDiff.isTooLarge && (
             <span className="diff-stats">
-              <span className="stat-add">+{displayDiff.additions}</span>
-              <span className="stat-del">-{displayDiff.deletions}</span>
+              <span className="stat-pill stat-add">+{displayDiff.additions}</span>
+              <span className="stat-pill stat-del">-{displayDiff.deletions}</span>
             </span>
           )}
+
+          <div className="diff-mode-segmented" role="group" aria-label="Diff view mode">
+            <button
+              type="button"
+              className={`diff-mode-btn${viewMode === "unified" ? " active" : ""}`}
+              onClick={() => onChangeViewMode("unified")}
+            >
+              Unified
+            </button>
+            <button
+              type="button"
+              className={`diff-mode-btn${viewMode === "split" ? " active" : ""}`}
+              onClick={() => onChangeViewMode("split")}
+            >
+              Split
+            </button>
+          </div>
 
           <button
             type="button"
