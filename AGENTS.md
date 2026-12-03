@@ -45,8 +45,14 @@ Ensure `$(go env GOPATH)/bin` is on `PATH` when invoking `wails3`.
   ```
 - **Build production binary / macOS `.app` bundle**:
   ```bash
-  wails3 build      # outputs bin/mygit
-  wails3 package    # outputs bin/mygit.app
+  wails3 build      # outputs bin/Mygit
+  wails3 package    # outputs bin/Mygit.app
+  ```
+- **Cut a macOS Universal GitHub Release** (bumps version, tests, builds universal `.dmg`/`.zip` + `checksums.txt`, tags, pushes, and publishes via `gh`):
+  ```bash
+  ./scripts/release.sh patch --dry-run   # preview next patch release
+  ./scripts/release.sh patch             # or minor / major / v0.2.0
+  ./scripts/release.sh --build-only      # local universal build & verify without git/GitHub mutations
   ```
 
 ## Codebase Invariants
