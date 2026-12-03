@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Check, ChevronDown, ChevronUp, Copy, GitCommitHorizontal } from "lucide-react";
 import type {
@@ -69,7 +69,10 @@ export function CommitDetailPane({
   onFocusCommitList,
 }: CommitDetailPaneProps) {
   const [bodyExpanded, setBodyExpanded] = useState(false);
+  const [bodyOverflowing, setBodyOverflowing] = useState(false);
   const [copied, setCopied] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   // Virtualized changed-files list (2-line file rows with comfortable padding).
   const filesVirtualizer = useVirtualizer({
@@ -79,20 +82,57 @@ export function CommitDetailPane({
     overscan: 20,
   });
 
+  const trimmedBody = detail?.body?.trim() ?? "";
+
   useEffect(() => {
     setBodyExpanded(false);
+    setBodyOverflowing(false);
     setCopied(false);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
     if (filesListRef.current) {
       filesListRef.current.scrollTop = 0;
     }
   }, [detail?.hash, filesListRef]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!trimmedBody || bodyExpanded) return;
+    const el = bodyRef.current;
+    if (!el) return;
+
+    const measure = () => {
+      setBodyOverflowing(el.scrollHeight > el.clientHeight + 1);
+    };
+    measure();
+
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [detail?.hash, trimmedBody, bodyExpanded]);
 
   const handleCopyHash = async () => {
     if (!detail) return;
     try {
       await navigator.clipboard.writeText(detail.hash);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 1500);
     } catch {
       // Clipboard API unavailable; ignore gracefully.
     }
@@ -180,28 +220,34 @@ export function CommitDetailPane({
           <h2 className="commit-header-title">
             {detail.subject || "(no commit message)"}
           </h2>
-
-          {detail.body && (
-            <button
-              type="button"
-              className="commit-expand-btn"
-              onClick={() => setBodyExpanded((prev) => !prev)}
-            >
-              {bodyExpanded ? (
-                <>
-                  <ChevronUp size={12} /> Hide body
-                </>
-              ) : (
-                <>
-                  <ChevronDown size={12} /> Show body
-                </>
-              )}
-            </button>
-          )}
         </div>
 
-        {detail.body && bodyExpanded && (
-          <pre className="commit-body">{detail.body}</pre>
+        {trimmedBody && (
+          <div className="commit-body-wrap">
+            <div
+              ref={bodyRef}
+              className={`commit-body${bodyExpanded ? " expanded" : " clamped"}`}
+            >
+              {trimmedBody}
+            </div>
+            {(bodyOverflowing || bodyExpanded) && (
+              <button
+                type="button"
+                className="commit-body-toggle"
+                onClick={() => setBodyExpanded((prev) => !prev)}
+              >
+                {bodyExpanded ? (
+                  <>
+                    Show less <ChevronUp size={12} />
+                  </>
+                ) : (
+                  <>
+                    Show more <ChevronDown size={12} />
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         )}
 
         <div className="commit-header-meta">
@@ -223,21 +269,31 @@ export function CommitDetailPane({
             <span className="commit-author" title={detail.email}>
               {detail.author}
             </span>
+            <span className="commit-meta-sep" aria-hidden="true">
+              ·
+            </span>
             <button
               type="button"
-              className="commit-hash-btn"
+              className={`commit-hash-btn${copied ? " copied" : ""}`}
               onClick={handleCopyHash}
-              title={`Copy full SHA: ${detail.hash}`}
+              title={copied ? "Copied full SHA" : `Copy full SHA: ${detail.hash}`}
+              aria-label={copied ? "Copied commit SHA" : `Copy commit SHA ${detail.shortHash}`}
             >
-              <GitCommitHorizontal size={12} aria-hidden="true" />
-              <span>{copied ? "Copied" : detail.shortHash}</span>
+              <span>{detail.shortHash}</span>
               {copied ? (
-                <Check size={12} color="var(--success-fg)" />
+                <Check size={11} className="commit-hash-icon" />
               ) : (
-                <Copy size={12} />
+                <Copy size={11} className="commit-hash-icon" />
               )}
             </button>
-            {formattedDate && <span>{formattedDate}</span>}
+            {formattedDate && (
+              <>
+                <span className="commit-meta-sep" aria-hidden="true">
+                  ·
+                </span>
+                <span>{formattedDate}</span>
+              </>
+            )}
           </div>
 
           <div className="diff-stats">
