@@ -164,19 +164,26 @@ export function App() {
     ) => {
       e.preventDefault();
       const startX = e.clientX;
-      const prevCursor = document.body.style.cursor;
-      const prevSelect = document.body.style.userSelect;
-      document.body.style.cursor = "col-resize";
-      document.body.style.userSelect = "none";
+      const setResizeClass = (width: number) => {
+        document.body.classList.remove("is-resizing", "is-resizing-min", "is-resizing-max");
+        if (width <= min) {
+          document.body.classList.add("is-resizing-min");
+        } else if (width >= max) {
+          document.body.classList.add("is-resizing-max");
+        } else {
+          document.body.classList.add("is-resizing");
+        }
+      };
+      setResizeClass(initialWidth);
 
       const onMouseMove = (ev: MouseEvent) => {
         const next = Math.max(min, Math.min(max, initialWidth + (ev.clientX - startX)));
+        setResizeClass(next);
         setter(next);
       };
 
       const onMouseUp = () => {
-        document.body.style.cursor = prevCursor;
-        document.body.style.userSelect = prevSelect;
+        document.body.classList.remove("is-resizing", "is-resizing-min", "is-resizing-max");
         window.removeEventListener("mousemove", onMouseMove);
         window.removeEventListener("mouseup", onMouseUp);
       };
