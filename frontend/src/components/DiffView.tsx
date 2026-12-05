@@ -5,6 +5,7 @@ import {
   ChevronUp,
   FileCode2,
   FileWarning,
+  Image as ImageIcon,
   Search,
   Settings,
   X,
@@ -14,6 +15,7 @@ import type {
   DiffLine,
   DiffResult,
 } from "../../bindings/mygit/internal/git/models";
+import { ImageDiffView, type ImageDiffMode } from "./ImageDiffView";
 import {
   buildSearchRegex,
   findLineMatches,
@@ -243,9 +245,26 @@ export function DiffView({
   const prevDiffRef = useRef(displayDiff);
   const pendingScrollResetRef = useRef(false);
 
+  const [imageDiffMode, setImageDiffMode] = useState<ImageDiffMode>("two-up");
+  const [svgCodeMode, setSvgCodeMode] = useState(false);
+
+  const hasImagePreview = Boolean(!error && displayDiff?.imageDiff);
+  const isTextImage = Boolean(hasImagePreview && displayDiff && !displayDiff.isBinary);
+  const showingImagePreview = Boolean(
+    hasImagePreview && (displayDiff?.isBinary || !svgCodeMode)
+  );
+  const canCompareImageModes = Boolean(
+    showingImagePreview &&
+      displayDiff?.imageDiff &&
+      !displayDiff.imageDiff.tooLarge &&
+      displayDiff.imageDiff.old &&
+      displayDiff.imageDiff.new
+  );
+
   const hasSearchableDiff = Boolean(
     !error &&
       displayDiff &&
+      !showingImagePreview &&
       !displayDiff.isBinary &&
       !displayDiff.isTooLarge &&
       displayDiff.hunks &&
@@ -630,7 +649,11 @@ export function DiffView({
         <div className="diff-filepath" title={pathDisplay}>
           {displayDiff && pathParts ? (
             <>
-              <FileCode2 size={14} className="diff-filepath-icon" aria-hidden="true" />
+              {hasImagePreview ? (
+                <ImageIcon size={14} className="diff-filepath-icon" aria-hidden="true" />
+              ) : (
+                <FileCode2 size={14} className="diff-filepath-icon" aria-hidden="true" />
+              )}
               <span className="diff-filepath-text">
                 {displayDiff.oldPath && displayDiff.oldPath !== displayDiff.path && (
                   <span className="file-dir">{displayDiff.oldPath} → </span>
@@ -652,22 +675,65 @@ export function DiffView({
             </span>
           )}
 
-          <div className="diff-mode-segmented" role="group" aria-label="Diff view mode">
-            <button
-              type="button"
-              className={`diff-mode-btn${viewMode === "unified" ? " active" : ""}`}
-              onClick={() => onChangeViewMode("unified")}
-            >
-              Unified
-            </button>
-            <button
-              type="button"
-              className={`diff-mode-btn${viewMode === "split" ? " active" : ""}`}
-              onClick={() => onChangeViewMode("split")}
-            >
-              Split
-            </button>
-          </div>
+          {canCompareImageModes && (
+            <div className="diff-mode-segmented" role="group" aria-label="Image diff mode">
+              <button
+                type="button"
+                className={`diff-mode-btn${imageDiffMode === "two-up" ? " active" : ""}`}
+                onClick={() => setImageDiffMode("two-up")}
+              >
+                2-up
+              </button>
+              <button
+                type="button"
+                className={`diff-mode-btn${imageDiffMode === "swipe" ? " active" : ""}`}
+                onClick={() => setImageDiffMode("swipe")}
+              >
+                Swipe
+              </button>
+              <button
+                type="button"
+                className={`diff-mode-btn${imageDiffMode === "onion" ? " active" : ""}`}
+                onClick={() => setImageDiffMode("onion")}
+              >
+                Onion
+              </button>
+            </div>
+          )}
+
+          {(!showingImagePreview || isTextImage) && (
+            <div className="diff-mode-segmented" role="group" aria-label="Diff view mode">
+              {isTextImage && (
+                <button
+                  type="button"
+                  className={`diff-mode-btn${!svgCodeMode ? " active" : ""}`}
+                  onClick={() => setSvgCodeMode(false)}
+                >
+                  Preview
+                </button>
+              )}
+              <button
+                type="button"
+                className={`diff-mode-btn${(!isTextImage || svgCodeMode) && viewMode === "unified" ? " active" : ""}`}
+                onClick={() => {
+                  if (isTextImage) setSvgCodeMode(true);
+                  onChangeViewMode("unified");
+                }}
+              >
+                Unified
+              </button>
+              <button
+                type="button"
+                className={`diff-mode-btn${(!isTextImage || svgCodeMode) && viewMode === "split" ? " active" : ""}`}
+                onClick={() => {
+                  if (isTextImage) setSvgCodeMode(true);
+                  onChangeViewMode("split");
+                }}
+              >
+                Split
+              </button>
+            </div>
+          )}
 
           <button
             type="button"
@@ -822,6 +888,13 @@ export function DiffView({
             <h3 className="center-state-title">{emptyTitle}</h3>
             <p className="center-state-desc">{emptyDescription}</p>
           </div>
+        ) : showingImagePreview && displayDiff.imageDiff ? (
+          <ImageDiffView
+            imageDiff={displayDiff.imageDiff}
+            filePath={displayDiff.path}
+            mode={imageDiffMode}
+            onForceLoad={onForceLoad}
+          />
         ) : displayDiff.isBinary ? (
           <div className="center-state">
             <FileCode2 size={28} color="var(--text-muted)" />

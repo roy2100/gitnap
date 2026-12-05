@@ -12,6 +12,8 @@ export type {
     DiffLine,
     DiffResult,
     DiffSegment,
+    ImageBlob,
+    ImageDiff,
     RepoInfo,
     RepoSnapshot,
     SyncStatus

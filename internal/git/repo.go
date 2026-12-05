@@ -123,7 +123,12 @@ func GetWorkingChanges(path string) ([]ChangedFile, error) {
 // GetWorkingFileDiff computes the diff for a file in Changes (comparing working tree + index vs HEAD).
 func GetWorkingFileDiff(path, filePath, oldPath, status string, ignoreWhitespace, forceLoad bool) (DiffResult, error) {
 	if status == "?" {
-		return BuildUntrackedFileDiff(path, filePath, forceLoad)
+		res, err := BuildUntrackedFileDiff(path, filePath, forceLoad)
+		if err != nil {
+			return DiffResult{}, err
+		}
+		res.ImageDiff = buildWorkingImageDiff(path, filePath, oldPath, status, false, forceLoad)
+		return res, nil
 	}
 
 	hasHead := true
@@ -137,7 +142,12 @@ func GetWorkingFileDiff(path, filePath, oldPath, status string, ignoreWhitespace
 // already knows whether HEAD exists, avoiding a redundant `rev-parse --verify HEAD`.
 func GetWorkingFileDiffWithHead(path, filePath, oldPath, status string, hasHead, ignoreWhitespace, forceLoad bool) (DiffResult, error) {
 	if status == "?" {
-		return BuildUntrackedFileDiff(path, filePath, forceLoad)
+		res, err := BuildUntrackedFileDiff(path, filePath, forceLoad)
+		if err != nil {
+			return DiffResult{}, err
+		}
+		res.ImageDiff = buildWorkingImageDiff(path, filePath, oldPath, status, false, forceLoad)
+		return res, nil
 	}
 
 	args := []string{"diff"}
@@ -167,7 +177,9 @@ func GetWorkingFileDiffWithHead(path, filePath, oldPath, status string, hasHead,
 	if err != nil {
 		return DiffResult{}, err
 	}
-	return ParseUnifiedDiff(raw, filePath, oldPath, status, ignoreWhitespace, forceLoad), nil
+	res := ParseUnifiedDiff(raw, filePath, oldPath, status, ignoreWhitespace, forceLoad)
+	res.ImageDiff = buildWorkingImageDiff(path, filePath, oldPath, status, hasHead, forceLoad)
+	return res, nil
 }
 
 // GetCommits lists commits in topological/date order with pagination and optional message grep.
@@ -322,7 +334,9 @@ func GetCommitFileDiff(path, hash, filePath, oldPath string, ignoreWhitespace, f
 	if oldPath != "" && oldPath != filePath {
 		status = "R"
 	}
-	return ParseUnifiedDiff(raw, filePath, oldPath, status, ignoreWhitespace, forceLoad), nil
+	res := ParseUnifiedDiff(raw, filePath, oldPath, status, ignoreWhitespace, forceLoad)
+	res.ImageDiff = buildCommitImageDiff(path, hash, filePath, oldPath, forceLoad)
+	return res, nil
 }
 
 type numstatEntry struct {

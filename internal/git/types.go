@@ -113,6 +113,21 @@ type DiffHunk struct {
 	Lines    []DiffLine `json:"lines"`
 }
 
+// ImageBlob holds a single version (old or new) of a previewable image asset.
+type ImageBlob struct {
+	DataURL  string `json:"dataURL"`
+	MimeType string `json:"mimeType"`
+	ByteSize int    `json:"byteSize"`
+}
+
+// ImageDiff carries before/after image payloads for visual diff preview.
+type ImageDiff struct {
+	Old      *ImageBlob `json:"old,omitempty"`
+	New      *ImageBlob `json:"new,omitempty"`
+	TooLarge bool       `json:"tooLarge,omitempty"`
+	MaxBytes int        `json:"maxBytes,omitempty"`
+}
+
 // DiffResult contains parsed diff hunks or fallback states (binary, too large, empty/mode-only).
 type DiffResult struct {
 	Path       string     `json:"path"`
@@ -126,4 +141,5 @@ type DiffResult struct {
 	Deletions  int        `json:"deletions"`
 	Message    string     `json:"message,omitempty"`
 	Hunks      []DiffHunk `json:"hunks"`
+	ImageDiff  *ImageDiff `json:"imageDiff,omitempty"`
 }

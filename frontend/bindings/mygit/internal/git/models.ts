@@ -123,6 +123,7 @@ export interface DiffResult {
     "deletions": number;
     "message"?: string;
     "hunks": DiffHunk[] | null;
+    "imageDiff"?: ImageDiff | null;
 }
 
 /**
@@ -131,6 +132,25 @@ export interface DiffResult {
 export interface DiffSegment {
     "text": string;
     "changed": boolean;
+}
+
+/**
+ * ImageBlob holds a single version (old or new) of a previewable image asset.
+ */
+export interface ImageBlob {
+    "dataURL": string;
+    "mimeType": string;
+    "byteSize": number;
+}
+
+/**
+ * ImageDiff carries before/after image payloads for visual diff preview.
+ */
+export interface ImageDiff {
+    "old"?: ImageBlob | null;
+    "new"?: ImageBlob | null;
+    "tooLarge"?: boolean;
+    "maxBytes"?: number;
 }
 
 /**
