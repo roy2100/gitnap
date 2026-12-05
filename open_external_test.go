@@ -25,6 +25,17 @@ func TestOpenExternalCommands(t *testing.T) {
 		runOpenCommand = origRun
 	})
 
+	origResolveRemote := resolveRemoteWebURL
+	resolveRemoteWebURL = func(dir string) (string, error) {
+		if dir != repoDir {
+			t.Fatalf("resolveRemoteWebURL got %q, want %q", dir, repoDir)
+		}
+		return "https://github.com/acme/mygit", nil
+	}
+	t.Cleanup(func() {
+		resolveRemoteWebURL = origResolveRemote
+	})
+
 	if err := openInTerminal(repoDir); err != nil {
 		t.Fatalf("openInTerminal failed: %v", err)
 	}
@@ -34,11 +45,15 @@ func TestOpenExternalCommands(t *testing.T) {
 	if err := openInVSCode(repoDir); err != nil {
 		t.Fatalf("openInVSCode failed: %v", err)
 	}
+	if err := openInRemote(repoDir); err != nil {
+		t.Fatalf("openInRemote failed: %v", err)
+	}
 
 	want := [][]string{
 		{"-a", "Terminal", repoDir},
 		{repoDir},
 		{"-a", "Visual Studio Code", repoDir},
+		{"https://github.com/acme/mygit"},
 	}
 	if !reflect.DeepEqual(recordedArgs, want) {
 		t.Fatalf("recorded open args = %v, want %v", recordedArgs, want)
@@ -62,7 +77,7 @@ func TestOpenExternalValidation(t *testing.T) {
 	}
 	missingDir := filepath.Join(t.TempDir(), "does-not-exist")
 
-	for _, fn := range []func(string) error{openInTerminal, showInFinder, openInVSCode} {
+	for _, fn := range []func(string) error{openInTerminal, showInFinder, openInVSCode, openInRemote} {
 		for _, invalid := range []string{"", "   ", missingDir, filePath} {
 			if err := fn(invalid); err == nil {
 				t.Fatalf("expected error for path %q", invalid)
@@ -100,6 +115,7 @@ func TestBuildApplicationMenu(t *testing.T) {
 		{label: "Open in Terminal", accelerator: "Ctrl+`"},
 		{label: "Show in Finder", accelerator: "Cmd+Shift+F"},
 		{label: "Open in Visual Studio Code", accelerator: "Cmd+Shift+A"},
+		{label: "Open in Remote", accelerator: "Cmd+Shift+O"},
 	}
 
 	for i, want := range expected {

@@ -6,7 +6,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"mygit/internal/git"
 )
+
+var resolveRemoteWebURL = git.GetRemoteWebURL
 
 var runOpenCommand = func(args ...string) error {
 	out, err := exec.Command("open", args...).CombinedOutput()
@@ -59,4 +63,16 @@ func openInVSCode(repoPath string) error {
 		return err
 	}
 	return runOpenCommand("-a", "Visual Studio Code", dir)
+}
+
+func openInRemote(repoPath string) error {
+	dir, err := validateRepoDirectory(repoPath)
+	if err != nil {
+		return err
+	}
+	remoteURL, err := resolveRemoteWebURL(dir)
+	if err != nil {
+		return err
+	}
+	return runOpenCommand(remoteURL)
 }

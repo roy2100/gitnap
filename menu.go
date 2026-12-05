@@ -56,10 +56,17 @@ func buildApplicationMenu(app *application.App, repoStore *store.Store) (*applic
 			runRepoAction("Open in Visual Studio Code", openInVSCode)
 		})
 
+	openRemoteItem := repoMenu.Add("Open in Remote").
+		SetAccelerator("cmd+shift+o").
+		OnClick(func(_ *application.Context) {
+			runRepoAction("Open in Remote", openInRemote)
+		})
+
 	syncEnabled := func(hasActiveRepo bool) {
 		openTerminalItem.SetEnabled(hasActiveRepo)
 		showFinderItem.SetEnabled(hasActiveRepo)
 		openVSCodeItem.SetEnabled(hasActiveRepo)
+		openRemoteItem.SetEnabled(hasActiveRepo)
 	}
 
 	return menu, syncEnabled
