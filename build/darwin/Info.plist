@@ -1,29 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
-    <dict>
-        <key>CFBundlePackageType</key>
-            <string>APPL</string>
-        <key>CFBundleName</key>
-            <string>Mygit</string>
-        <key>CFBundleExecutable</key>
-            <string>Mygit</string>
-        <key>CFBundleIdentifier</key>
-            <string>com.roy2100.mygit</string>
-        <key>CFBundleVersion</key>
-            <string>0.1.1</string>
-        <key>CFBundleGetInfoString</key>
-            <string>Minimal read-only local Git GUI</string>
-        <key>CFBundleShortVersionString</key>
-            <string>0.1.1</string>
-        <key>CFBundleIconFile</key>
-            <string>icons</string>
-        <key>CFBundleIconName</key>
-            <string>appicon</string>
-        <key>LSMinimumSystemVersion</key>
-            <string>12.0.0</string>
-        <key>NSHighResolutionCapable</key>
-            <string>true</string>
-        <key>NSHumanReadableCopyright</key>
-            <string>© 2026, roy2100</string>
-    </dict>
+<dict>
+	<key>CFBundleExecutable</key>
+	<string>Mygit</string>
+	<key>CFBundleGetInfoString</key>
+	<string>Minimal read-only local Git GUI</string>
+	<key>CFBundleIconFile</key>
+	<string>icons</string>
+	<key>CFBundleIconName</key>
+	<string>appicon</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.roy2100.mygit</string>
+	<key>CFBundleName</key>
+	<string>Mygit</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.2</string>
+	<key>CFBundleVersion</key>
+	<string>0.1.2</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>12.0.0</string>
+	<key>NSHighResolutionCapable</key>
+	<string>true</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>© 2026, roy2100</string>
+</dict>
 </plist>
