@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <clipPath id="squircle-clip">
+      <path d="
+  M 512 100
+  C 728 100, 822 100, 873 151
+  C 924 202, 924 296, 924 512
+  C 924 728, 924 822, 873 873
+  C 822 924, 728 924, 512 924
+  C 296 924, 202 924, 151 873
+  C 100 822, 100 728, 100 512
+  C 100 296, 100 202, 151 151
+  C 202 100, 296 100, 512 100
+  Z
+"/>
+    </clipPath>
+    <filter id="icon-outer-shadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="20"/>
+      <feOffset dx="0" dy="18"/>
+      <feComponentTransfer><feFuncA type="linear" slope="0.28"/></feComponentTransfer>
+    </filter>
+    <linearGradient id="rim-highlight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95"/>
+      <stop offset="35%" stop-color="#ffffff" stop-opacity="0.25"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.06"/>
+    </linearGradient>
+
+    <!-- Airy porcelain backdrop -->
+    <linearGradient id="bg-porcelain" x1="0" y1="0" x2="0.1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="55%" stop-color="#f8fbff"/>
+      <stop offset="100%" stop-color="#ebf3fc"/>
+    </linearGradient>
+
+    <!-- Split-diff left pane (calm sky tint) -->
+    <linearGradient id="card-left" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#eef8ff"/>
+      <stop offset="100%" stop-color="#d6ecfe"/>
+    </linearGradient>
+
+    <!-- Split-diff right pane (botanical-mint tint) -->
+    <linearGradient id="card-right" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#eefdf4"/>
+      <stop offset="100%" stop-color="#d1fae1"/>
+    </linearGradient>
+
+    <!-- Calm sky-blue branch stroke (userSpaceOnUse so vertical stem renders cleanly) -->
+    <linearGradient id="sky-branch" gradientUnits="userSpaceOnUse" x1="320" y1="280" x2="700" y2="740">
+      <stop offset="0%" stop-color="#0ea5e9"/>
+      <stop offset="48%" stop-color="#0284c7"/>
+      <stop offset="100%" stop-color="#00547d"/>
+    </linearGradient>
+
+    <!-- Botanical-mint active branch node -->
+    <linearGradient id="mint-node" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#22c55e"/>
+      <stop offset="100%" stop-color="#15803d"/>
+    </linearGradient>
+
+    <filter id="card-shadow" x="-20%" y="-20%" width="140%" height="145%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#0f172a" flood-opacity="0.10"/>
+    </filter>
+    <filter id="branch-shadow" x="-25%" y="-25%" width="150%" height="155%">
+      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#00547d" flood-opacity="0.24"/>
+    </filter>
+  </defs>
+
+  <path d="
+  M 512 100
+  C 728 100, 822 100, 873 151
+  C 924 202, 924 296, 924 512
+  C 924 728, 924 822, 873 873
+  C 822 924, 728 924, 512 924
+  C 296 924, 202 924, 151 873
+  C 100 822, 100 728, 100 512
+  C 100 296, 100 202, 151 151
+  C 202 100, 296 100, 512 100
+  Z
+" fill="#0f172a" opacity="0.22" filter="url(#icon-outer-shadow)"/>
+  <g clip-path="url(#squircle-clip)">
+    <rect width="1024" height="1024" fill="url(#bg-porcelain)"/>
+
+    <g >
+      <!-- Split-diff frosted glass cards -->
+      <g filter="url(#card-shadow)">
+        <rect x="216" y="242" width="286" height="540" rx="56"
+              fill="url(#card-left)" stroke="#a8dcfb" stroke-width="6"/>
+        <rect x="522" y="242" width="286" height="540" rx="56"
+              fill="url(#card-right)" stroke="#a7efc3" stroke-width="6"/>
+      </g>
+
+      <!-- Sculpted sky-blue Git branch bridging the two diff panes -->
+      <g filter="url(#branch-shadow)">
+        <path d="M 359 684 L 359 340"
+              fill="none" stroke="url(#sky-branch)" stroke-width="56" stroke-linecap="round"/>
+
+        <path d="M 359 616 C 359 496, 665 516, 665 376"
+              fill="none" stroke="url(#sky-branch)" stroke-width="56" stroke-linecap="round"/>
+
+        <!-- Root node -->
+        <circle cx="359" cy="684" r="64" fill="url(#sky-branch)"/>
+        <circle cx="359" cy="684" r="27" fill="#ffffff"/>
+
+        <!-- Main head node -->
+        <circle cx="359" cy="340" r="64" fill="url(#sky-branch)"/>
+        <circle cx="359" cy="340" r="27" fill="#ffffff"/>
+
+        <!-- Active branch head node on mint pane -->
+        <circle cx="665" cy="376" r="66" fill="url(#mint-node)"/>
+        <circle cx="665" cy="376" r="27" fill="#ffffff"/>
+      </g>
+    </g>
+  </g>
+  
+    <path d="
+  M 512 100
+  C 728 100, 822 100, 873 151
+  C 924 202, 924 296, 924 512
+  C 924 728, 924 822, 873 873
+  C 822 924, 728 924, 512 924
+  C 296 924, 202 924, 151 873
+  C 100 822, 100 728, 100 512
+  C 100 296, 100 202, 151 151
+  C 202 100, 296 100, 512 100
+  Z
+" fill="none" stroke="url(#rim-highlight)" stroke-width="4" opacity="0.9"/>
+    <path d="
+  M 512 100
+  C 728 100, 822 100, 873 151
+  C 924 202, 924 296, 924 512
+  C 924 728, 924 822, 873 873
+  C 822 924, 728 924, 512 924
+  C 296 924, 202 924, 151 873
+  C 100 822, 100 728, 100 512
+  C 100 296, 100 202, 151 151
+  C 202 100, 296 100, 512 100
+  Z
+" fill="none" stroke="rgba(15, 23, 42, 0.11)" stroke-width="2"/>
+</svg>
