@@ -1,8 +1,12 @@
 package main
 
 import (
+	"context"
 	"embed"
-	"log"
+	"log/slog"
+	"os"
+	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -10,6 +14,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
+	applog "mygit/internal/logger"
 	"mygit/internal/store"
 )
 
@@ -19,6 +24,7 @@ const (
 	minWindowWidth      = 840
 	minWindowHeight     = 540
 	windowResizeDelay   = 300 * time.Millisecond
+	memoryLogInterval   = time.Minute
 )
 
 //go:embed all:frontend/dist
@@ -90,7 +96,7 @@ func (t *windowSizeTracker) Flush() {
 	t.mu.Unlock()
 
 	if err := t.saveFn(w, h); err != nil {
-		log.Printf("save window size: %v", err)
+		slog.Error("save window size failed", "width", w, "height", h, "err", err)
 		return
 	}
 
@@ -112,15 +118,55 @@ func (l *windowLifecycle) shouldHideOnClose() bool {
 	return !l.quitting.Load()
 }
 
+func fatal(l *slog.Logger, msg string, args ...any) {
+	applog.Fatal(l, msg, args...)
+	os.Exit(1)
+}
+
+func envLogLevel() slog.Level {
+	for _, key := range []string{"MYGIT_LOG_LEVEL", "LOG_LEVEL"} {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			return applog.ParseLevel(v)
+		}
+	}
+	return slog.LevelInfo
+}
+
+func envLogStdout() bool {
+	for _, key := range []string{"MYGIT_LOG_STDOUT", "LOG_STDOUT"} {
+		v := strings.TrimSpace(strings.ToLower(os.Getenv(key)))
+		if v == "1" || v == "true" || v == "yes" {
+			return true
+		}
+	}
+	return false
+}
+
 func main() {
+	appStart := time.Now()
+	logDir := applog.DefaultLogDir()
+	appLogger := applog.New(applog.Config{
+		Dir:        logDir,
+		Level:      envLogLevel(),
+		AlsoStdout: envLogStdout(),
+	})
+	slog.SetDefault(appLogger)
+
+	slog.Info("app starting",
+		"log_dir", logDir,
+		"os", runtime.GOOS,
+		"arch", runtime.GOARCH,
+		"go_version", runtime.Version(),
+	)
+
 	repoStore, err := store.NewDefaultStore()
 	if err != nil {
-		log.Fatal(err)
+		fatal(appLogger, "failed to initialize store", "err", err)
 	}
 
 	cfg, err := repoStore.Load()
 	if err != nil {
-		log.Printf("load config for window size: %v", err)
+		slog.Warn("load config for window size failed", "err", err)
 		cfg = store.Config{}
 	}
 	initialWidth, initialHeight := resolveInitialWindowSize(cfg)
@@ -131,7 +177,19 @@ func main() {
 
 	lifecycle := &windowLifecycle{}
 	gitService := NewGitService(repoStore)
+	gitService.setAppStart(appStart)
 	gitService.prewarmStartup(cfg)
+
+	stopMemMonitor := applog.StartMemoryMonitor(context.Background(), appLogger, memoryLogInterval)
+	var shutdownOnce sync.Once
+	onShutdown := func(reason string) {
+		shutdownOnce.Do(func() {
+			stopMemMonitor()
+			sizeTracker.Flush()
+			args := append([]any{"reason", reason, "uptime_ms", time.Since(appStart).Milliseconds()}, applog.MemoryAttrs()...)
+			slog.Info("app shutting down", args...)
+		})
+	}
 
 	app := application.New(application.Options{
 		Name:        "Mygit",
@@ -147,7 +205,7 @@ func main() {
 			return true
 		},
 		OnShutdown: func() {
-			sizeTracker.Flush()
+			onShutdown("wails_shutdown")
 		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
@@ -177,7 +235,7 @@ func main() {
 
 	app.Event.OnApplicationEvent(events.Mac.ApplicationWillTerminate, func(_ *application.ApplicationEvent) {
 		lifecycle.beginQuit()
-		sizeTracker.Flush()
+		onShutdown("mac_will_terminate")
 	})
 
 	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(_ *application.ApplicationEvent) {
@@ -206,7 +264,14 @@ func main() {
 		}
 	})
 
+	initArgs := append([]any{
+		"duration_ms", time.Since(appStart).Milliseconds(),
+		"repos_count", len(cfg.Repos),
+		"active_repo", cfg.ActiveRepo,
+	}, applog.MemoryAttrs()...)
+	slog.Info("app initialized", initArgs...)
+
 	if err := app.Run(); err != nil {
-		log.Fatal(err)
+		fatal(appLogger, "app run failed", "err", err)
 	}
 }

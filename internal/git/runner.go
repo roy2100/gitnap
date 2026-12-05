@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strings"
@@ -12,9 +13,37 @@ import (
 )
 
 const (
-	defaultGitTimeout = 15 * time.Second
-	networkGitTimeout = 60 * time.Second
+	defaultGitTimeout   = 15 * time.Second
+	networkGitTimeout   = 60 * time.Second
+	slowGitCmdThreshold = 2 * time.Second
 )
+
+func logGitCommand(repoPath string, args []string, start time.Time, exitCode int, err error) {
+	elapsed := time.Since(start)
+	level := slog.LevelDebug
+	if elapsed >= slowGitCmdThreshold {
+		level = slog.LevelWarn
+	}
+	if !slog.Default().Enabled(context.Background(), level) {
+		return
+	}
+	cmdName := ""
+	if len(args) > 0 {
+		cmdName = args[0]
+	}
+	attrs := []any{
+		"cmd", cmdName,
+		"duration_ms", elapsed.Milliseconds(),
+		"exit_code", exitCode,
+	}
+	if repoPath != "" {
+		attrs = append(attrs, "repo", repoPath)
+	}
+	if err != nil {
+		attrs = append(attrs, "err", err)
+	}
+	slog.Log(context.Background(), level, "git command", attrs...)
+}
 
 // GitError wraps an error returned by the git CLI including exit code and stderr.
 type GitError struct {
@@ -52,6 +81,7 @@ func runGitNetwork(ctx context.Context, repoPath string, args ...string) ([]byte
 // without ever buffering a multi-MB diff. Binary header markers short-circuit
 // even earlier since binary diffs need no further output.
 func runGitBounded(ctx context.Context, repoPath string, maxBytes, maxLines int, args ...string) ([]byte, error) {
+	start := time.Now()
 	if ctx == nil {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(context.Background(), defaultGitTimeout)
@@ -81,7 +111,9 @@ func runGitBounded(ctx context.Context, repoPath string, maxBytes, maxLines int,
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, &GitError{Args: args, ExitCode: -1, Stderr: stderr.String(), Err: err}
+		gitErr := &GitError{Args: args, ExitCode: -1, Stderr: stderr.String(), Err: err}
+		logGitCommand(repoPath, args, start, -1, gitErr)
+		return nil, gitErr
 	}
 
 	var out bytes.Buffer
@@ -116,6 +148,7 @@ func runGitBounded(ctx context.Context, repoPath string, maxBytes, maxLines int,
 		bytes.Contains(data, []byte("GIT binary patch")) {
 		// Truncated or binary-short-circuited output is not an error: the
 		// caller maps it to IsTooLarge / IsBinary without parsing.
+		logGitCommand(repoPath, args, start, 0, nil)
 		return data, nil
 	}
 	if waitErr != nil {
@@ -124,17 +157,21 @@ func runGitBounded(ctx context.Context, repoPath string, maxBytes, maxLines int,
 		if errors.As(waitErr, &exitErr) {
 			exitCode = exitErr.ExitCode()
 		}
-		return data, &GitError{
+		gitErr := &GitError{
 			Args:     args,
 			ExitCode: exitCode,
 			Stderr:   stderr.String(),
 			Err:      waitErr,
 		}
+		logGitCommand(repoPath, args, start, exitCode, gitErr)
+		return data, gitErr
 	}
+	logGitCommand(repoPath, args, start, 0, nil)
 	return data, nil
 }
 
 func runGitWithTimeout(ctx context.Context, repoPath string, timeout time.Duration, extraEnv []string, args ...string) ([]byte, error) {
+	start := time.Now()
 	if ctx == nil {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(context.Background(), timeout)
@@ -170,13 +207,16 @@ func runGitWithTimeout(ctx context.Context, repoPath string, timeout time.Durati
 		if errors.As(err, &exitErr) {
 			exitCode = exitErr.ExitCode()
 		}
-		return stdout.Bytes(), &GitError{
+		gitErr := &GitError{
 			Args:     args,
 			ExitCode: exitCode,
 			Stderr:   stderr.String(),
 			Err:      err,
 		}
+		logGitCommand(repoPath, args, start, exitCode, gitErr)
+		return stdout.Bytes(), gitErr
 	}
 
+	logGitCommand(repoPath, args, start, 0, nil)
 	return stdout.Bytes(), nil
 }
