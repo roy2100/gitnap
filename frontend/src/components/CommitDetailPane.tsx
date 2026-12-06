@@ -5,7 +5,7 @@ import type {
   CommitDetail,
   CommitFile,
   DiffResult,
-} from "../../bindings/mygit/internal/git/models";
+} from "../../bindings/gitnap/internal/git/models";
 import { DiffView, type DiffViewMode } from "./DiffView";
 import { StatusBadge, splitPath } from "./StatusBadge";
 

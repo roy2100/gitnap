@@ -1,7 +1,7 @@
 import type {
   DiffHunk,
   DiffSegment,
-} from "../../bindings/mygit/internal/git/models";
+} from "../../bindings/gitnap/internal/git/models";
 import type { HighlightedHunk, RenderedSpan } from "./highlightCore";
 
 export type { HighlightedHunk, RenderedSpan } from "./highlightCore";

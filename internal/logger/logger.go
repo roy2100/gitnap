@@ -34,27 +34,27 @@ type Config struct {
 	MaxSizeMB  int        // rotate when the active file exceeds this (default 10)
 	MaxBackups int        // rotated files to keep (default 5)
 	MaxAgeDays int        // delete rotated files older than this (default 14)
-	App        string     // base ctx.app value (default "mygit")
+	App        string     // base ctx.app value (default "gitnap")
 	AlsoStdout bool       // tee rotated file output to os.Stdout (useful in dev)
 	Writer     io.Writer  // override sink (tests); when set, rotation config is ignored
 }
 
 // DefaultLogDir resolves the local log directory.
-// It honors MYGIT_LOG_DIR / LOG_DIR when set, and otherwise uses
-// ~/Library/Logs/mygit on macOS or <UserConfigDir>/mygit/logs elsewhere.
+// It honors GITNAP_LOG_DIR / LOG_DIR when set, and otherwise uses
+// ~/Library/Logs/gitnap on macOS or <UserConfigDir>/gitnap/logs elsewhere.
 func DefaultLogDir() string {
-	for _, key := range []string{"MYGIT_LOG_DIR", "LOG_DIR"} {
+	for _, key := range []string{"GITNAP_LOG_DIR", "LOG_DIR"} {
 		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 			return v
 		}
 	}
 	if runtime.GOOS == "darwin" {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			return filepath.Join(home, "Library", "Logs", "mygit")
+			return filepath.Join(home, "Library", "Logs", "gitnap")
 		}
 	}
 	if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
-		return filepath.Join(cfgDir, "mygit", "logs")
+		return filepath.Join(cfgDir, "gitnap", "logs")
 	}
 	return "logs"
 }
@@ -92,7 +92,7 @@ func New(cfg Config) *slog.Logger {
 		cfg.MaxAgeDays = 14
 	}
 	if cfg.App == "" {
-		cfg.App = "mygit"
+		cfg.App = "gitnap"
 	}
 
 	w := cfg.Writer

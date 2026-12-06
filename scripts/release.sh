@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_NAME="Mygit"
+APP_NAME="GitNap"
 BIN_DIR="${ROOT_DIR}/bin"
 CONFIG_YML="${ROOT_DIR}/build/config.yml"
 INFO_PLIST="${ROOT_DIR}/build/darwin/Info.plist"
@@ -200,7 +200,7 @@ fi
 
 generate_notes() {
   local repo_url commits_section compare_line
-  repo_url="$(gh repo view --json url -q .url 2>/dev/null || echo "https://github.com/roy2100/mygit")"
+  repo_url="$(gh repo view --json url -q .url 2>/dev/null || echo "https://github.com/roy2100/gitnap")"
 
   if [[ -n "${PREV_TAG}" ]]; then
     commits_section="$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:'- %s (`%h`)')"

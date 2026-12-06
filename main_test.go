@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"mygit/internal/store"
+	"gitnap/internal/store"
 )
 
 func TestResolveInitialWindowSize(t *testing.T) {

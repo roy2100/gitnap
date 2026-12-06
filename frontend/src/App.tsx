@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FolderGit2, Plus } from "lucide-react";
-import { GitService } from "../bindings/mygit";
+import { GitService } from "../bindings/gitnap";
 import type {
   BranchInfo,
   BranchList,
@@ -10,8 +10,8 @@ import type {
   CommitSummary,
   DiffResult,
   RepoInfo,
-} from "../bindings/mygit/internal/git/models";
-import type { RepoEntry } from "../bindings/mygit/internal/store/models";
+} from "../bindings/gitnap/internal/git/models";
+import type { RepoEntry } from "../bindings/gitnap/internal/store/models";
 import { AddRepoModal } from "./components/AddRepoModal";
 import { CommitDetailPane, commitFileKey } from "./components/CommitDetailPane";
 import { DeleteBranchModal } from "./components/DeleteBranchModal";
@@ -132,15 +132,15 @@ export function App() {
 
   // Resizable pane widths
   const [sidebarWidth, setSidebarWidth] = useState(() =>
-    readSavedWidth("mygit.sidebarWidth", DEFAULT_SIDEBAR_WIDTH, 200, 480)
+    readSavedWidth("gitnap.sidebarWidth", DEFAULT_SIDEBAR_WIDTH, 200, 480)
   );
   const [filesPaneWidth, setFilesPaneWidth] = useState(() =>
-    readSavedWidth("mygit.filesPaneWidth", DEFAULT_FILES_PANE_WIDTH, 180, 520)
+    readSavedWidth("gitnap.filesPaneWidth", DEFAULT_FILES_PANE_WIDTH, 180, 520)
   );
 
   useEffect(() => {
     try {
-      localStorage.setItem("mygit.sidebarWidth", String(sidebarWidth));
+      localStorage.setItem("gitnap.sidebarWidth", String(sidebarWidth));
     } catch {
       // Ignore storage errors.
     }
@@ -148,7 +148,7 @@ export function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem("mygit.filesPaneWidth", String(filesPaneWidth));
+      localStorage.setItem("gitnap.filesPaneWidth", String(filesPaneWidth));
     } catch {
       // Ignore storage errors.
     }
@@ -632,7 +632,7 @@ export function App() {
         }
 
         if (typeof performance !== "undefined" && performance.mark) {
-          performance.mark("mygit:startup-hydrated");
+          performance.mark("gitnap:startup-hydrated");
         }
       })
       .catch((err) => {

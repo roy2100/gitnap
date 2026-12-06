@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_NAME="Mygit.app"
+APP_NAME="GitNap.app"
 SOURCE_APP="${ROOT_DIR}/bin/${APP_NAME}"
 DEST_DIR="/Applications"
 
@@ -55,7 +55,7 @@ mkdir -p "${DEST_DIR}"
 TARGET_APP="${DEST_DIR}/${APP_NAME}"
 
 # Quit a running installed instance cleanly before replacing the bundle.
-for running_name in "Mygit" "mygit"; do
+for running_name in "GitNap" "gitnap"; do
   if pgrep -x "${running_name}" >/dev/null 2>&1; then
     echo "Closing running ${running_name} instance..."
     osascript -e "tell application \"${running_name}\" to quit" >/dev/null 2>&1 || true
@@ -76,4 +76,4 @@ else
 fi
 
 echo "Installed ${TARGET_APP}."
-echo "Launch with: open -a Mygit"
+echo "Launch with: open -a GitNap"

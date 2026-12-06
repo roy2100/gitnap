@@ -9,8 +9,8 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
-	"mygit/internal/git"
-	"mygit/internal/store"
+	"gitnap/internal/git"
+	"gitnap/internal/store"
 )
 
 const slowServiceCallThreshold = time.Second

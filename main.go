@@ -14,8 +14,8 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
-	applog "mygit/internal/logger"
-	"mygit/internal/store"
+	applog "gitnap/internal/logger"
+	"gitnap/internal/store"
 )
 
 const (
@@ -124,7 +124,7 @@ func fatal(l *slog.Logger, msg string, args ...any) {
 }
 
 func envLogLevel() slog.Level {
-	for _, key := range []string{"MYGIT_LOG_LEVEL", "LOG_LEVEL"} {
+	for _, key := range []string{"GITNAP_LOG_LEVEL", "LOG_LEVEL"} {
 		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 			return applog.ParseLevel(v)
 		}
@@ -133,7 +133,7 @@ func envLogLevel() slog.Level {
 }
 
 func envLogStdout() bool {
-	for _, key := range []string{"MYGIT_LOG_STDOUT", "LOG_STDOUT"} {
+	for _, key := range []string{"GITNAP_LOG_STDOUT", "LOG_STDOUT"} {
 		v := strings.TrimSpace(strings.ToLower(os.Getenv(key)))
 		if v == "1" || v == "true" || v == "yes" {
 			return true
@@ -192,7 +192,7 @@ func main() {
 	}
 
 	app := application.New(application.Options{
-		Name:        "Mygit",
+		Name:        "GitNap",
 		Description: "Minimal read-only local Git GUI",
 		Services: []application.Service{
 			application.NewService(gitService),
@@ -220,7 +220,7 @@ func main() {
 	app.Menu.Set(appMenu)
 
 	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:     "Mygit",
+		Title:     "GitNap",
 		Width:     initialWidth,
 		Height:    initialHeight,
 		MinWidth:  minWindowWidth,

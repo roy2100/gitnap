@@ -6,7 +6,7 @@ import {
 } from "shiki/core";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 import githubLight from "shiki/themes/github-light.mjs";
-import type { DiffHunk, DiffSegment } from "../../bindings/mygit/internal/git/models";
+import type { DiffHunk, DiffSegment } from "../../bindings/gitnap/internal/git/models";
 
 /** Skip Shiki above this many total diff lines; plain + word-diff only. */
 export const MAX_HIGHLIGHT_LINES = 2500;

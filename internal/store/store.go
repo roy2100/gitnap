@@ -33,13 +33,13 @@ type Store struct {
 	path string
 }
 
-// NewDefaultStore returns a Store backed by <UserConfigDir>/mygit/config.json.
+// NewDefaultStore returns a Store backed by <UserConfigDir>/gitnap/config.json.
 func NewDefaultStore() (*Store, error) {
 	configDir, err := os.UserConfigDir()
 	if err != nil {
 		return nil, fmt.Errorf("resolve user config dir: %w", err)
 	}
-	return NewStore(filepath.Join(configDir, "mygit", "config.json")), nil
+	return NewStore(filepath.Join(configDir, "gitnap", "config.json")), nil
 }
 
 // NewStore returns a Store using the provided config file path.

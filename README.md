@@ -1,4 +1,4 @@
-# mygit
+# GitNap
 
 A minimal local Git GUI for macOS inspired by GitHub Desktop — built with **Wails v3** (Go + `git` CLI) and **React + TypeScript**.
 
@@ -6,7 +6,7 @@ Designed for quickly inspecting local changes, reviewing diffs (code and images)
 
 ## Features
 
-- **Multi-repository switcher**: Add local Git repositories via native macOS folder picker (`Choose...`) or path input, persisted in `<UserConfigDir>/mygit/config.json`.
+- **Multi-repository switcher**: Add local Git repositories via native macOS folder picker (`Choose...`) or path input, persisted in `<UserConfigDir>/gitnap/config.json`.
 - **Unified `Changes` view & Commit workflow**: Combines working tree and staging area changes relative to `HEAD`, with status badges (`M`, `A`, `D`, `R`, `C`, `?`, `U`), live filename filtering, and selective file commits.
 - **Branch management & Remote sync**: Switch or delete local branches, run `Fetch` / `Pull` / `Push`, and jump directly to the repository's remote URL in your browser (`Open in Remote`).
 - **Virtualized `History` view**: Smoothly scrolls large commit histories with `@tanstack/react-virtual`, incremental pagination, commit message search, expandable commit body, copyable full SHA, and `+X -Y` file stats.
@@ -21,12 +21,12 @@ Designed for quickly inspecting local changes, reviewing diffs (code and images)
 
 ## Installation (macOS)
 
-Download the latest Universal `.dmg` (or `.zip`) for Apple Silicon & Intel from [GitHub Releases](https://github.com/roy2100/mygit/releases), open it, and drag `Mygit.app` into `/Applications`.
+Download the latest Universal `.dmg` (or `.zip`) for Apple Silicon & Intel from [GitHub Releases](https://github.com/roy2100/gitnap/releases), open it, and drag `GitNap.app` into `/Applications`.
 
 Because release builds are ad-hoc signed (not notarized with an Apple Developer ID), macOS Gatekeeper may block the first launch. Remove the quarantine attribute and open it normally:
 
 ```bash
-xattr -cr /Applications/Mygit.app
+xattr -cr /Applications/GitNap.app
 ```
 
 ## Development & Build
@@ -57,11 +57,11 @@ wails3 dev
 cd frontend && pnpm exec tsc --noEmit && pnpm build && cd ..
 go test -count=1 ./...
 
-# Build production binary (bin/Mygit) or macOS .app bundle (bin/Mygit.app)
+# Build production binary (bin/GitNap) or macOS .app bundle (bin/GitNap.app)
 wails3 build
 wails3 package
 
-# Build and install Mygit.app into /Applications (pass --user for ~/Applications)
+# Build and install GitNap.app into /Applications (pass --user for ~/Applications)
 ./scripts/install-macos.sh
 ```
 

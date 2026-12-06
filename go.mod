@@ -1,4 +1,4 @@
-module mygit
+module gitnap
 
 go 1.26.0
 

@@ -3,7 +3,7 @@ package main
 import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
-	"mygit/internal/store"
+	"gitnap/internal/store"
 )
 
 func showMenuError(app *application.App, title, message string) {

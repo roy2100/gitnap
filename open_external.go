@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"mygit/internal/git"
+	"gitnap/internal/git"
 )
 
 var resolveRemoteWebURL = git.GetRemoteWebURL

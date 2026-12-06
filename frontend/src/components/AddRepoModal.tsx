@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import { GitService } from "../../bindings/mygit";
+import { GitService } from "../../bindings/gitnap";
 
 interface AddRepoModalProps {
   open: boolean;

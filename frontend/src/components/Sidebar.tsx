@@ -11,7 +11,7 @@ import {
 import type {
   ChangedFile,
   CommitSummary,
-} from "../../bindings/mygit/internal/git/models";
+} from "../../bindings/gitnap/internal/git/models";
 import { StatusBadge, splitPath } from "./StatusBadge";
 
 export type SidebarTab = "changes" | "history";

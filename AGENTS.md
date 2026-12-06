@@ -1,18 +1,18 @@
 # AGENTS.md
 
-Guidelines for coding agents working in `mygit`.
+Guidelines for coding agents working in `GitNap`.
 
 ## Overview & Scope
 
-`mygit` is a minimal local Git GUI for macOS built with **Wails v3** (`v3.1.0`), **Go**, and **React + TypeScript + Vite**.
+`GitNap` is a minimal local Git GUI for macOS built with **Wails v3** (`v3.1.0`), **Go**, and **React + TypeScript + Vite**.
 
-- **Mutation scope**: `mygit` started as a read-only inspector and now includes explicit user-triggered workflows for branch switching/deletion, committing selected working changes, and remote fetch/pull/push. All inspection queries (`status`, `log`, `diff`, `for-each-ref`, `rev-list`) must continue leaving the repository's index, `HEAD`, and working tree untouched (`GIT_OPTIONAL_LOCKS=0`).
+- **Mutation scope**: `GitNap` started as a read-only inspector and now includes explicit user-triggered workflows for branch switching/deletion, committing selected working changes, and remote fetch/pull/push. All inspection queries (`status`, `log`, `diff`, `for-each-ref`, `rev-list`) must continue leaving the repository's index, `HEAD`, and working tree untouched (`GIT_OPTIONAL_LOCKS=0`).
 
 ## Architecture & Key Paths
 
 - `main.go` — Wails v3 application setup, `MacTitleBarHidden` window config, embedded `frontend/dist` (`//go:embed all:frontend/dist`).
 - `gitservice.go` — Wails-bound `GitService` exposing repository config, native folder picker, Git inspection queries, and explicit branch/commit/sync actions to the frontend.
-- `internal/store/` — Atomic JSON config persistence in `<UserConfigDir>/mygit/config.json` (`Repos`, `ActiveRepo`) + unit tests.
+- `internal/store/` — Atomic JSON config persistence in `<UserConfigDir>/gitnap/config.json` (`Repos`, `ActiveRepo`) + unit tests.
 - `internal/git/` — `git` CLI runner (`runner.go`), porcelain/diff/untracked parsers and inline word-diff calculation (`parser.go`), repo/commit queries (`repo.go`), branch management (`branch.go`), remote sync (`sync.go`), commit workflow (`commit.go`), data models (`types.go`), and unit tests (`*_test.go`).
 - `frontend/src/` — React + TypeScript UI:
   - `App.tsx` — Top-level state, monotonic async request sequence guards, focus auto-refresh, `Cmd+R` refresh shortcut.
@@ -45,8 +45,8 @@ Ensure `$(go env GOPATH)/bin` is on `PATH` when invoking `wails3`.
   ```
 - **Build production binary / macOS `.app` bundle**:
   ```bash
-  wails3 build      # outputs bin/Mygit
-  wails3 package    # outputs bin/Mygit.app
+  wails3 build      # outputs bin/GitNap
+  wails3 package    # outputs bin/GitNap.app
   ```
 - **Cut a macOS Universal GitHub Release** (bumps version, tests, builds universal `.dmg`/`.zip` + `checksums.txt`, tags, pushes, and publishes via `gh`):
   ```bash

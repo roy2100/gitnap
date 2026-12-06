@@ -29,8 +29,8 @@ func TestParseRemoteWebURL(t *testing.T) {
 		},
 		{
 			name:  "http self-hosted with port preserved",
-			input: "http://git.internal.local:3000/team/mygit.git",
-			want:  "http://git.internal.local:3000/team/mygit",
+			input: "http://git.internal.local:3000/team/gitnap.git",
+			want:  "http://git.internal.local:3000/team/gitnap",
 		},
 		{
 			name:  "github scp-like ssh",

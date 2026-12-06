@@ -8,7 +8,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
-	"mygit/internal/store"
+	"gitnap/internal/store"
 )
 
 func TestOpenExternalCommands(t *testing.T) {
@@ -30,7 +30,7 @@ func TestOpenExternalCommands(t *testing.T) {
 		if dir != repoDir {
 			t.Fatalf("resolveRemoteWebURL got %q, want %q", dir, repoDir)
 		}
-		return "https://github.com/acme/mygit", nil
+		return "https://github.com/acme/gitnap", nil
 	}
 	t.Cleanup(func() {
 		resolveRemoteWebURL = origResolveRemote
@@ -53,7 +53,7 @@ func TestOpenExternalCommands(t *testing.T) {
 		{"-a", "Terminal", repoDir},
 		{repoDir},
 		{"-a", "Visual Studio Code", repoDir},
-		{"https://github.com/acme/mygit"},
+		{"https://github.com/acme/gitnap"},
 	}
 	if !reflect.DeepEqual(recordedArgs, want) {
 		t.Fatalf("recorded open args = %v, want %v", recordedArgs, want)
@@ -91,7 +91,7 @@ func TestOpenExternalValidation(t *testing.T) {
 }
 
 func TestBuildApplicationMenu(t *testing.T) {
-	app := application.New(application.Options{Name: "Mygit"})
+	app := application.New(application.Options{Name: "GitNap"})
 	s := store.NewStore(filepath.Join(t.TempDir(), "config.json"))
 	menu, syncEnabled := buildApplicationMenu(app, s)
 

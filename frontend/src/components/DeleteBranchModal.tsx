@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, X } from "lucide-react";
-import type { BranchInfo } from "../../bindings/mygit/internal/git/models";
+import type { BranchInfo } from "../../bindings/gitnap/internal/git/models";
 
 interface DeleteBranchModalProps {
   branch: BranchInfo | null;

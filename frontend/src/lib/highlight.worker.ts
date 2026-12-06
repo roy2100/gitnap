@@ -1,4 +1,4 @@
-import type { DiffHunk } from "../../bindings/mygit/internal/git/models";
+import type { DiffHunk } from "../../bindings/gitnap/internal/git/models";
 import {
   detectLanguage,
   ensureLanguage,

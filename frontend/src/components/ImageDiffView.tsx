@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FileWarning, MoveHorizontal } from "lucide-react";
-import type { ImageBlob, ImageDiff } from "../../bindings/mygit/internal/git/models";
+import type { ImageBlob, ImageDiff } from "../../bindings/gitnap/internal/git/models";
 
 export type ImageDiffMode = "two-up" | "swipe" | "onion";
 

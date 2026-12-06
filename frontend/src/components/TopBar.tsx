@@ -16,8 +16,8 @@ import type {
   BranchInfo,
   BranchList,
   RepoInfo,
-} from "../../bindings/mygit/internal/git/models";
-import type { RepoEntry } from "../../bindings/mygit/internal/store/models";
+} from "../../bindings/gitnap/internal/git/models";
+import type { RepoEntry } from "../../bindings/gitnap/internal/store/models";
 
 export type SyncAction = "fetch" | "pull" | "push" | null;
 

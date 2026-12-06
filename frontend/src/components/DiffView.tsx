@@ -14,7 +14,7 @@ import type {
   DiffHunk,
   DiffLine,
   DiffResult,
-} from "../../bindings/mygit/internal/git/models";
+} from "../../bindings/gitnap/internal/git/models";
 import { ImageDiffView, type ImageDiffMode } from "./ImageDiffView";
 import {
   buildSearchRegex,

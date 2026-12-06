@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"mygit/internal/logger"
+	"gitnap/internal/logger"
 )
 
 func TestNDJSONShape(t *testing.T) {
@@ -44,7 +44,7 @@ func TestNDJSONShape(t *testing.T) {
 		t.Errorf("msg: got %v", rec["msg"])
 	}
 	ctx := rec["ctx"].(map[string]any)
-	if ctx["app"] != "mygit" {
+	if ctx["app"] != "gitnap" {
 		t.Errorf("ctx.app: got %v", ctx["app"])
 	}
 	if ctx["op"] != "GetRepoSnapshot" {
@@ -154,8 +154,8 @@ func TestStartMemoryMonitor(t *testing.T) {
 }
 
 func TestDefaultLogDirEnvOverride(t *testing.T) {
-	t.Setenv("MYGIT_LOG_DIR", "/tmp/custom-mygit-logs")
-	if got := logger.DefaultLogDir(); got != "/tmp/custom-mygit-logs" {
-		t.Errorf("got %q, want /tmp/custom-mygit-logs", got)
+	t.Setenv("GITNAP_LOG_DIR", "/tmp/custom-gitnap-logs")
+	if got := logger.DefaultLogDir(); got != "/tmp/custom-gitnap-logs" {
+		t.Errorf("got %q, want /tmp/custom-gitnap-logs", got)
 	}
 }
