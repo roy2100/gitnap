@@ -1,24 +1,37 @@
 # mygit
 
-A minimal, read-only local Git GUI for macOS inspired by GitHub Desktop — built with **Wails v3** (Go + `git` CLI) and **React + TypeScript**.
+A minimal local Git GUI for macOS inspired by GitHub Desktop — built with **Wails v3** (Go + `git` CLI) and **React + TypeScript**.
 
-Designed for quickly inspecting local working tree + staging area diffs (`Changes`) and browsing commit history (`History`) without the weight of a full Git client.
+Designed for quickly inspecting local changes, reviewing diffs (code and images), browsing commit history, and handling everyday Git workflows without the weight of an Electron app.
 
 ## Features
 
 - **Multi-repository switcher**: Add local Git repositories via native macOS folder picker (`Choose...`) or path input, persisted in `<UserConfigDir>/mygit/config.json`.
-- **Unified `Changes` view**: Combines working tree and staging area changes relative to `HEAD` (matching GitHub Desktop), with file status badges (`M`, `A`, `D`, `R`, `C`, `?`, `U`), a staged indicator dot, and live filename filtering.
+- **Unified `Changes` view & Commit workflow**: Combines working tree and staging area changes relative to `HEAD`, with status badges (`M`, `A`, `D`, `R`, `C`, `?`, `U`), live filename filtering, and selective file commits.
+- **Branch management & Remote sync**: Switch or delete local branches, run `Fetch` / `Pull` / `Push`, and jump directly to the repository's remote URL in your browser (`Open in Remote`).
 - **Virtualized `History` view**: Smoothly scrolls large commit histories with `@tanstack/react-virtual`, incremental pagination, commit message search, expandable commit body, copyable full SHA, and `+X -Y` file stats.
 - **Rich Diff Viewer**:
   - **Unified** and **Split** side-by-side diff modes.
   - **Syntax highlighting** via Shiki (`github-light`, lazy-loaded per language, zero WASM).
   - **Word-level inline diff highlights** computed in Go.
-  - **Hide whitespace changes** toggle (`-w`) via the diff header settings menu.
-  - Explicit fallback states for binary files, empty/mode-only diffs, and oversized diffs (`> 2 MiB` or `> 10,000` lines, with `Load anyway`).
-- **Ergonomic desktop shortcuts**: `Cmd+R` / focus auto-refresh, `↑`/`↓` list navigation, and `Escape` to dismiss popovers/modals.
-- **Strictly read-only**: Never mutates `.git/index`, branches, commits, or working tree files (`GIT_OPTIONAL_LOCKS=0`).
+  - **Image preview & visual diff modes**: `2-up`, `Swipe`, and `Onion` comparison for modified image assets.
+  - **Hide whitespace changes** toggle (`-w`) and explicit fallbacks for binary, mode-only, and oversized diffs (`> 2 MiB` or `> 10,000` lines, with `Load anyway`).
+- **Non-invasive inspection**: All read queries (`status`, `log`, `diff`, `for-each-ref`, `rev-list`) run with `GIT_OPTIONAL_LOCKS=0` so inspection never locks `.git/index` or mutates repository state.
+- **Desktop ergonomics**: `Cmd+R` / window-focus auto-refresh, `↑`/`↓` list navigation, and `Escape` to dismiss popovers/modals.
 
-## Prerequisites
+## Installation (macOS)
+
+Download the latest Universal `.dmg` (or `.zip`) for Apple Silicon & Intel from [GitHub Releases](https://github.com/roy2100/mygit/releases), open it, and drag `Mygit.app` into `/Applications`.
+
+Because release builds are ad-hoc signed (not notarized with an Apple Developer ID), macOS Gatekeeper may block the first launch. Remove the quarantine attribute and open it normally:
+
+```bash
+xattr -cr /Applications/Mygit.app
+```
+
+## Development & Build
+
+### Prerequisites
 
 - macOS (with Xcode Command Line Tools for cgo)
 - Go `1.26+`
@@ -29,9 +42,9 @@ Designed for quickly inspecting local working tree + staging area diffs (`Change
   go install github.com/wailsapp/wails/v3/cmd/wails3@latest
   ```
 
-## Development & Build
+### Commands
 
-Ensure `$(go env GOPATH)/bin` is in your `PATH`.
+Ensure `$(go env GOPATH)/bin` is on your `PATH`.
 
 ```bash
 # Install frontend dependencies
@@ -44,11 +57,11 @@ wails3 dev
 cd frontend && pnpm exec tsc --noEmit && pnpm build && cd ..
 go test -count=1 ./...
 
-# Build production binary (bin/mygit) or macOS .app bundle (bin/mygit.app)
+# Build production binary (bin/Mygit) or macOS .app bundle (bin/Mygit.app)
 wails3 build
 wails3 package
 
-# Build and install mygit.app into /Applications (pass --user for ~/Applications)
+# Build and install Mygit.app into /Applications (pass --user for ~/Applications)
 ./scripts/install-macos.sh
 ```
 
@@ -58,15 +71,23 @@ wails3 package
 .
 ├── main.go                 # Wails v3 app & macOS inset titlebar window
 ├── gitservice.go           # Wails service bindings for frontend RPC
+├── menu.go                 # macOS application menu & shortcuts
+├── open_external.go        # Open repository in external apps / remote URL
 ├── internal/
-│   ├── git/                # git CLI runner, status/diff/commit parsers & tests
+│   ├── git/                # git CLI runner, parsers, branch/commit/sync operations & tests
+│   ├── logger/             # Structured slog NDJSON rolling logs
 │   └── store/              # Atomic JSON repository list persistence & tests
 ├── frontend/
 │   ├── bindings/           # Auto-generated Wails v3 TypeScript bindings
 │   └── src/
 │       ├── App.tsx         # Main application state & refresh coordination
-│       ├── components/     # TopBar, Sidebar, DiffView, CommitDetailPane, AddRepoModal
+│       ├── components/     # TopBar, Sidebar, DiffView, ImageDiffView, CommitDetailPane, Modals
 │       ├── lib/            # Shiki highlighter & span merger
-│       └── styles/         # Design tokens & GitHub Desktop-inspired light theme
-└── docs/                   # Implementation plans
+│       └── styles/         # Design tokens & light theme styles
+├── scripts/                # macOS install & universal release scripts
+└── docs/                   # Design & implementation plans
 ```
+
+## License
+
+[MIT](LICENSE)
