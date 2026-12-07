@@ -11,7 +11,10 @@ import (
 	"time"
 )
 
-const maxActivityScanConcurrency = 6
+const (
+	maxActivityScanConcurrency = 6
+	maxInlineActivityCommits   = 200
+)
 
 type rawCommitEntry struct {
 	dateKey string // YYYY-MM-DD in local time
@@ -25,14 +28,15 @@ type repoScanResult struct {
 	skipped bool
 }
 
-// GetContributionReport aggregates non-merge commit activity across the given
-// local repositories for the requested calendar year (or rolling last year when
-// year <= 0) and optional author filter (matching email or name, case-insensitive).
-func GetContributionReport(repos []ActivityRepoSpec, year int, author string) (ContributionReport, error) {
-	return getContributionReportAt(repos, year, author, time.Now())
+// GetContributionReport aggregates commit activity across the given local
+// repositories for the requested calendar year (or rolling last year when
+// year <= 0), optional author filter (matching email or name, case-insensitive),
+// and counting options (includeMerges, allBranches).
+func GetContributionReport(repos []ActivityRepoSpec, year int, author string, includeMerges, allBranches bool) (ContributionReport, error) {
+	return getContributionReportAt(repos, year, author, includeMerges, allBranches, time.Now())
 }
 
-func getContributionReportAt(repos []ActivityRepoSpec, year int, author string, now time.Time) (ContributionReport, error) {
+func getContributionReportAt(repos []ActivityRepoSpec, year int, author string, includeMerges, allBranches bool, now time.Time) (ContributionReport, error) {
 	loc := now.Location()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
 
@@ -74,7 +78,7 @@ func getContributionReportAt(repos []ActivityRepoSpec, year int, author string, 
 	sinceArg := startDay.AddDate(0, 0, -1).UTC().Format(time.RFC3339)
 	untilArg := endDay.AddDate(0, 0, 2).UTC().Format(time.RFC3339)
 
-	results := scanReposForActivity(repos, sinceArg, untilArg, startStr, endStr, loc)
+	results := scanReposForActivity(repos, sinceArg, untilArg, startStr, endStr, includeMerges, allBranches, loc)
 
 	authorFilter := strings.ToLower(strings.TrimSpace(author))
 
@@ -302,6 +306,7 @@ func getContributionReportAt(repos []ActivityRepoSpec, year int, author string, 
 func scanReposForActivity(
 	repos []ActivityRepoSpec,
 	sinceArg, untilArg, startStr, endStr string,
+	includeMerges, allBranches bool,
 	loc *time.Location,
 ) []repoScanResult {
 	results := make([]repoScanResult, len(repos))
@@ -317,7 +322,7 @@ func scanReposForActivity(
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			results[idx] = scanSingleRepoActivity(spec, sinceArg, untilArg, startStr, endStr, loc)
+			results[idx] = scanSingleRepoActivity(spec, sinceArg, untilArg, startStr, endStr, includeMerges, allBranches, loc)
 		}(i, repo)
 	}
 	wg.Wait()
@@ -327,6 +332,7 @@ func scanReposForActivity(
 func scanSingleRepoActivity(
 	spec ActivityRepoSpec,
 	sinceArg, untilArg, startStr, endStr string,
+	includeMerges, allBranches bool,
 	loc *time.Location,
 ) repoScanResult {
 	if spec.Path == "" {
@@ -339,16 +345,21 @@ func scanSingleRepoActivity(
 	ctx, cancel := context.WithTimeout(context.Background(), defaultGitTimeout)
 	defer cancel()
 
-	out, err := runGit(
-		ctx,
-		spec.Path,
-		"log",
-		"--all",
-		"--no-merges",
+	args := []string{"log"}
+	if allBranches {
+		args = append(args, "--all")
+	}
+	if !includeMerges {
+		args = append(args, "--no-merges")
+	}
+	args = append(
+		args,
 		"--since="+sinceArg,
 		"--until="+untilArg,
 		"--format=%aI%x1f%an%x1f%ae",
 	)
+
+	out, err := runGit(ctx, spec.Path, args...)
 	if err != nil {
 		// Unborn repository (0 commits) is valid, not skipped.
 		var gitErr *GitError
@@ -493,4 +504,104 @@ func buildRepoBreakdowns(repoMap map[string]int, repoNames map[string]string) []
 		return strings.ToLower(list[i].RepoName) < strings.ToLower(list[j].RepoName)
 	})
 	return list
+}
+
+// GetContributionCommits returns individual commits for a single repository within
+// the inclusive local-date window [startDate, endDate] (YYYY-MM-DD), honoring the
+// same author, merge, and branch scope flags as GetContributionReport.
+func GetContributionCommits(
+	repoPath, startDate, endDate, author string,
+	includeMerges, allBranches bool,
+) ([]ActivityCommit, error) {
+	return getContributionCommitsInLoc(repoPath, startDate, endDate, author, includeMerges, allBranches, time.Local)
+}
+
+func getContributionCommitsInLoc(
+	repoPath, startDate, endDate, author string,
+	includeMerges, allBranches bool,
+	loc *time.Location,
+) ([]ActivityCommit, error) {
+	if repoPath == "" {
+		return []ActivityCommit{}, nil
+	}
+	startDay, err := time.ParseInLocation("2006-01-02", startDate, loc)
+	if err != nil {
+		return nil, err
+	}
+	endDay, err := time.ParseInLocation("2006-01-02", endDate, loc)
+	if err != nil {
+		return nil, err
+	}
+
+	sinceArg := startDay.AddDate(0, 0, -1).UTC().Format(time.RFC3339)
+	untilArg := endDay.AddDate(0, 0, 2).UTC().Format(time.RFC3339)
+
+	ctx, cancel := context.WithTimeout(context.Background(), defaultGitTimeout)
+	defer cancel()
+
+	args := []string{"log"}
+	if allBranches {
+		args = append(args, "--all")
+	}
+	if !includeMerges {
+		args = append(args, "--no-merges")
+	}
+	args = append(
+		args,
+		"--since="+sinceArg,
+		"--until="+untilArg,
+		"--format=%H%x1f%h%x1f%aI%x1f%an%x1f%ae%x1f%s",
+	)
+
+	out, err := runGit(ctx, repoPath, args...)
+	if err != nil {
+		var gitErr *GitError
+		if isUnbornLogError(err, &gitErr) {
+			return []ActivityCommit{}, nil
+		}
+		return nil, err
+	}
+
+	authorFilter := strings.ToLower(strings.TrimSpace(author))
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	commits := make([]ActivityCommit, 0, len(lines))
+	for _, line := range lines {
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, "\x1f", 6)
+		if len(parts) < 6 {
+			continue
+		}
+		parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(parts[2]))
+		if err != nil {
+			continue
+		}
+		localTime := parsed.In(loc)
+		dateKey := localTime.Format("2006-01-02")
+		if dateKey < startDate || dateKey > endDate {
+			continue
+		}
+		name := strings.TrimSpace(parts[3])
+		email := strings.TrimSpace(parts[4])
+		if authorFilter != "" &&
+			strings.ToLower(email) != authorFilter &&
+			strings.ToLower(name) != authorFilter {
+			continue
+		}
+
+		commits = append(commits, ActivityCommit{
+			Hash:      strings.TrimSpace(parts[0]),
+			ShortHash: strings.TrimSpace(parts[1]),
+			Subject:   strings.TrimSpace(parts[5]),
+			Author:    name,
+			DateISO:   strings.TrimSpace(parts[2]),
+			DateLabel: localTime.Format("Jan 2, 15:04"),
+		})
+		if len(commits) >= maxInlineActivityCommits {
+			break
+		}
+	}
+
+	return commits, nil
 }

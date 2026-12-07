@@ -381,7 +381,7 @@ func (s *GitService) GetCommitFileDiff(path, hash, filePath, oldPath string, ign
 	})
 }
 
-func (s *GitService) GetContributionActivity(repoPaths []string, year int, author string) (git.ContributionReport, error) {
+func (s *GitService) GetContributionActivity(repoPaths []string, year int, author string, includeMerges, allBranches bool) (git.ContributionReport, error) {
 	return observeCall("GetContributionActivity", "", func() (git.ContributionReport, error) {
 		cfg, err := s.store.Load()
 		if err != nil {
@@ -412,6 +412,12 @@ func (s *GitService) GetContributionActivity(repoPaths []string, year int, autho
 			}
 		}
 
-		return git.GetContributionReport(specs, year, author)
+		return git.GetContributionReport(specs, year, author, includeMerges, allBranches)
+	})
+}
+
+func (s *GitService) GetContributionCommits(repoPath, startDate, endDate, author string, includeMerges, allBranches bool) ([]git.ActivityCommit, error) {
+	return observeCall("GetContributionCommits", repoPath, func() ([]git.ActivityCommit, error) {
+		return git.GetContributionCommits(repoPath, startDate, endDate, author, includeMerges, allBranches)
 	})
 }

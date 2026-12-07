@@ -49,8 +49,12 @@ export function GetCommits(path: string, skip: number, limit: number, query: str
     return $Call.ByID(3380686935, path, skip, limit, query);
 }
 
-export function GetContributionActivity(repoPaths: string[] | null, year: number, author: string): $CancellablePromise<git$0.ContributionReport> {
-    return $Call.ByID(3882840212, repoPaths, year, author);
+export function GetContributionActivity(repoPaths: string[] | null, year: number, author: string, includeMerges: boolean, allBranches: boolean): $CancellablePromise<git$0.ContributionReport> {
+    return $Call.ByID(3882840212, repoPaths, year, author, includeMerges, allBranches);
+}
+
+export function GetContributionCommits(repoPath: string, startDate: string, endDate: string, author: string, includeMerges: boolean, allBranches: boolean): $CancellablePromise<git$0.ActivityCommit[] | null> {
+    return $Call.ByID(1186918501, repoPath, startDate, endDate, author, includeMerges, allBranches);
 }
 
 export function GetIncomingCommits(path: string): $CancellablePromise<git$0.CommitSummary[] | null> {

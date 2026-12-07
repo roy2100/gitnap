@@ -83,7 +83,7 @@ func TestGetContributionReportMultiRepoAndFiltering(t *testing.T) {
 	}
 
 	// 1) Rolling last year, all authors
-	report, err := getContributionReportAt(specs, 0, "", now)
+	report, err := getContributionReportAt(specs, 0, "", false, true, now)
 	if err != nil {
 		t.Fatalf("getContributionReportAt failed: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestGetContributionReportMultiRepoAndFiltering(t *testing.T) {
 	}
 
 	// 2) Filter by author = bob@example.com
-	bobReport, err := getContributionReportAt(specs, 2026, "bob@example.com", now)
+	bobReport, err := getContributionReportAt(specs, 2026, "bob@example.com", false, true, now)
 	if err != nil {
 		t.Fatalf("bobReport failed: %v", err)
 	}
@@ -163,5 +163,86 @@ func TestContributionLevelQuantileResistsOutlier(t *testing.T) {
 	}
 	if lvl := computeContributionLevel(55, thresholds); lvl != 4 {
 		t.Fatalf("expected 55 commits -> level 4, got %d", lvl)
+	}
+}
+
+func TestContributionOptionsAndInlineCommits(t *testing.T) {
+	tmp := t.TempDir()
+	repo := filepath.Join(tmp, "demo")
+	initTestRepo(t, repo)
+
+	loc := time.FixedZone("UTC+8", 8*3600)
+	now := time.Date(2026, 9, 10, 12, 0, 0, 0, loc)
+
+	// Base commit on main
+	makeDatedCommit(t, repo, "main.txt", "base", "Alice", "alice@example.com", time.Date(2026, 9, 8, 10, 0, 0, 0, loc))
+
+	runGitCmd := func(env []string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = append(os.Environ(), env...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+
+	// Create a feature branch, commit on it, merge with --no-ff into main
+	runGitCmd(nil, "checkout", "-b", "feat/merged")
+	makeDatedCommit(t, repo, "feat.txt", "feat", "Alice", "alice@example.com", time.Date(2026, 9, 9, 11, 0, 0, 0, loc))
+	runGitCmd(nil, "checkout", "main")
+	mergeDate := time.Date(2026, 9, 9, 12, 0, 0, 0, loc).Format(time.RFC3339)
+	runGitCmd([]string{
+		"GIT_AUTHOR_NAME=Alice",
+		"GIT_AUTHOR_EMAIL=alice@example.com",
+		"GIT_AUTHOR_DATE=" + mergeDate,
+		"GIT_COMMITTER_NAME=Alice",
+		"GIT_COMMITTER_EMAIL=alice@example.com",
+		"GIT_COMMITTER_DATE=" + mergeDate,
+	}, "merge", "--no-ff", "feat/merged", "-m", "Merge feat/merged")
+
+	// Create an unmerged branch with 1 extra commit, then switch back to main
+	runGitCmd(nil, "checkout", "-b", "feat/unmerged")
+	makeDatedCommit(t, repo, "wip.txt", "wip", "Alice", "alice@example.com", time.Date(2026, 9, 9, 15, 0, 0, 0, loc))
+	runGitCmd(nil, "checkout", "main")
+
+	specs := []ActivityRepoSpec{{Path: repo, Name: "demo"}}
+
+	// All branches, exclude merges -> base + feat + wip = 3
+	rAllNoMerge, err := getContributionReportAt(specs, 2026, "", false, true, now)
+	if err != nil {
+		t.Fatalf("rAllNoMerge failed: %v", err)
+	}
+	if rAllNoMerge.TotalCommits != 3 {
+		t.Fatalf("expected 3 commits (all branches, no merges), got %d", rAllNoMerge.TotalCommits)
+	}
+
+	// All branches, include merges -> base + feat + merge + wip = 4
+	rAllMerge, err := getContributionReportAt(specs, 2026, "", true, true, now)
+	if err != nil {
+		t.Fatalf("rAllMerge failed: %v", err)
+	}
+	if rAllMerge.TotalCommits != 4 {
+		t.Fatalf("expected 4 commits (all branches, include merges), got %d", rAllMerge.TotalCommits)
+	}
+
+	// Current branch (main) only, exclude merges -> base + feat = 2
+	rHeadNoMerge, err := getContributionReportAt(specs, 2026, "", false, false, now)
+	if err != nil {
+		t.Fatalf("rHeadNoMerge failed: %v", err)
+	}
+	if rHeadNoMerge.TotalCommits != 2 {
+		t.Fatalf("expected 2 commits (HEAD only, no merges), got %d", rHeadNoMerge.TotalCommits)
+	}
+
+	// Inline commits for Sep 9 (all branches, exclude merges) -> feat + wip = 2
+	sep9Commits, err := getContributionCommitsInLoc(repo, "2026-09-09", "2026-09-09", "", false, true, loc)
+	if err != nil {
+		t.Fatalf("getContributionCommitsInLoc failed: %v", err)
+	}
+	if len(sep9Commits) != 2 {
+		t.Fatalf("expected 2 commits on Sep 9, got %d: %+v", len(sep9Commits), sep9Commits)
+	}
+	if sep9Commits[0].ShortHash == "" || sep9Commits[0].Subject == "" {
+		t.Fatalf("expected populated commit metadata, got %+v", sep9Commits[0])
 	}
 }

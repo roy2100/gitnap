@@ -3,6 +3,7 @@
 
 export type {
     ActivityAuthor,
+    ActivityCommit,
     ActivityMonth,
     ActivityRepoBreakdown,
     BranchInfo,

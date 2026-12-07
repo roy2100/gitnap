@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronsUpDown,
   FolderGit2,
   GitCommitHorizontal,
@@ -10,6 +11,7 @@ import {
 } from "lucide-react";
 import { GitService } from "../../bindings/gitnap";
 import type {
+  ActivityCommit,
   ActivityRepoBreakdown,
   ContributionDay,
   ContributionReport,
@@ -20,6 +22,7 @@ interface ContributionsViewProps {
   repos: RepoEntry[];
   refreshToken: number;
   onOpenRepoHistory: (repoPath: string) => void;
+  onOpenRepoCommit: (repoPath: string, hash: string) => void;
 }
 
 interface HeatmapCell {
@@ -164,6 +167,26 @@ function buildHeatmapWeeks(days: ContributionDay[]): {
   return { weeks, monthLabels };
 }
 
+function monthDateRange(
+  monthKey: string,
+  clampStart?: string,
+  clampEnd?: string
+): { startDate: string; endDate: string } {
+  const parts = monthKey.split("-");
+  const year = Number(parts[0]);
+  const month = Number(parts[1]);
+  if (!Number.isFinite(year) || !Number.isFinite(month)) {
+    return { startDate: clampStart || "", endDate: clampEnd || "" };
+  }
+  const lastDay = new Date(year, month, 0).getDate();
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  let startDate = `${year}-${pad2(month)}-01`;
+  let endDate = `${year}-${pad2(month)}-${pad2(lastDay)}`;
+  if (clampStart && startDate < clampStart) startDate = clampStart;
+  if (clampEnd && endDate > clampEnd) endDate = clampEnd;
+  return { startDate, endDate };
+}
+
 function barToneClass(ratio: number): string {
   if (ratio >= 0.7) return "contrib-bar-l4";
   if (ratio >= 0.4) return "contrib-bar-l3";
@@ -175,10 +198,13 @@ export function ContributionsView({
   repos,
   refreshToken,
   onOpenRepoHistory,
+  onOpenRepoCommit,
 }: ContributionsViewProps) {
   const [selectedYear, setSelectedYear] = useState<number>(0); // 0 = Last year
   const [selectedRepoPath, setSelectedRepoPath] = useState<string>(""); // "" = All repos
   const [selectedAuthor, setSelectedAuthor] = useState<string>(""); // "" = All authors
+  const [includeMerges, setIncludeMerges] = useState<boolean>(false);
+  const [allBranches, setAllBranches] = useState<boolean>(true);
   const [selectedDate, setSelectedDate] = useState<string>("");
 
   const [report, setReport] = useState<ContributionReport | null>(null);
@@ -189,6 +215,13 @@ export function ContributionsView({
   const [authorMenuOpen, setAuthorMenuOpen] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   const [visibleMonths, setVisibleMonths] = useState<number>(3);
+
+  // Inline expanded commit lists keyed by `${periodKey}:${repoPath}`
+  const [expandedRows, setExpandedRows] = useState<Set<string>>(() => new Set());
+  const [inlineCommits, setInlineCommits] = useState<Record<string, ActivityCommit[]>>({});
+  const [inlineLoading, setInlineLoading] = useState<Record<string, boolean>>({});
+  const [inlineErrors, setInlineErrors] = useState<Record<string, string>>({});
+  const inlineEpochRef = useRef(0);
 
   const [hoveredCell, setHoveredCell] = useState<{
     date: string;
@@ -239,6 +272,11 @@ export function ContributionsView({
 
   const fetchReport = useCallback(async () => {
     const seq = ++seqRef.current;
+    inlineEpochRef.current++;
+    setExpandedRows(new Set());
+    setInlineCommits({});
+    setInlineLoading({});
+    setInlineErrors({});
     setLoading(true);
     setError("");
     try {
@@ -246,7 +284,9 @@ export function ContributionsView({
       const data = await GitService.GetContributionActivity(
         repoPaths,
         selectedYear,
-        selectedAuthor
+        selectedAuthor,
+        includeMerges,
+        allBranches
       );
       if (seq !== seqRef.current) return;
       setReport(data);
@@ -258,7 +298,7 @@ export function ContributionsView({
         setLoading(false);
       }
     }
-  }, [selectedRepoPath, selectedYear, selectedAuthor]);
+  }, [selectedRepoPath, selectedYear, selectedAuthor, includeMerges, allBranches]);
 
   useEffect(() => {
     fetchReport();
@@ -327,34 +367,147 @@ export function ContributionsView({
     ? `Local commits in ${selectedRepoEntry.name}`
     : `Aggregated from ${repos.length} local Git ${repos.length === 1 ? "repository" : "repositories"}`;
 
-  const renderRepoRows = (items: ActivityRepoBreakdown[]) => {
+  const handleToggleRepoRow = useCallback(
+    async (periodKey: string, repoPath: string, startDate: string, endDate: string) => {
+      const rowKey = `${periodKey}:${repoPath}`;
+      let willExpand = false;
+      setExpandedRows((prev) => {
+        const next = new Set(prev);
+        if (next.has(rowKey)) {
+          next.delete(rowKey);
+          willExpand = false;
+        } else {
+          next.add(rowKey);
+          willExpand = true;
+        }
+        return next;
+      });
+
+      if (!willExpand || inlineCommits[rowKey] !== undefined || inlineLoading[rowKey]) {
+        return;
+      }
+
+      const epoch = inlineEpochRef.current;
+      setInlineLoading((prev) => ({ ...prev, [rowKey]: true }));
+      setInlineErrors((prev) => ({ ...prev, [rowKey]: "" }));
+      try {
+        const list = await GitService.GetContributionCommits(
+          repoPath,
+          startDate,
+          endDate,
+          selectedAuthor,
+          includeMerges,
+          allBranches
+        );
+        if (epoch !== inlineEpochRef.current) return;
+        setInlineCommits((prev) => ({ ...prev, [rowKey]: list ?? [] }));
+      } catch (err) {
+        if (epoch !== inlineEpochRef.current) return;
+        setInlineErrors((prev) => ({
+          ...prev,
+          [rowKey]: err instanceof Error ? err.message : String(err),
+        }));
+      } finally {
+        if (epoch === inlineEpochRef.current) {
+          setInlineLoading((prev) => ({ ...prev, [rowKey]: false }));
+        }
+      }
+    },
+    [inlineCommits, inlineLoading, selectedAuthor, includeMerges, allBranches]
+  );
+
+  const renderRepoRows = (
+    periodKey: string,
+    startDate: string,
+    endDate: string,
+    items: ActivityRepoBreakdown[]
+  ) => {
     const maxCommits = items.reduce((m, r) => Math.max(m, r.commits), 1);
     return (
       <div className="contrib-repo-rows">
         {items.map((item) => {
           const ratio = item.commits / maxCommits;
           const pct = Math.max(4, Math.round(ratio * 100));
+          const rowKey = `${periodKey}:${item.repoPath}`;
+          const isExpanded = expandedRows.has(rowKey);
+          const commitsList = inlineCommits[rowKey];
+          const isLoadingRow = Boolean(inlineLoading[rowKey]);
+          const rowError = inlineErrors[rowKey];
+
           return (
-            <div key={item.repoPath} className="contrib-repo-row">
-              <div className="contrib-repo-meta">
-                <button
-                  type="button"
-                  className="contrib-repo-link"
-                  onClick={() => onOpenRepoHistory(item.repoPath)}
-                  title={`Open ${item.repoName} in History`}
-                >
-                  {item.repoName}
-                </button>
-                <span className="contrib-repo-commits">
-                  {item.commits} {item.commits === 1 ? "commit" : "commits"}
-                </span>
+            <div key={item.repoPath} className="contrib-repo-block">
+              <div className="contrib-repo-row">
+                <div className="contrib-repo-meta">
+                  <button
+                    type="button"
+                    className="contrib-repo-link"
+                    onClick={() => onOpenRepoHistory(item.repoPath)}
+                    title={`Open ${item.repoName} in History`}
+                  >
+                    {item.repoName}
+                  </button>
+                  <button
+                    type="button"
+                    className={`contrib-repo-commits-btn${isExpanded ? " expanded" : ""}`}
+                    onClick={() =>
+                      void handleToggleRepoRow(periodKey, item.repoPath, startDate, endDate)
+                    }
+                    aria-expanded={isExpanded}
+                    title={isExpanded ? "Hide commits" : "Preview commits inline"}
+                  >
+                    <span>
+                      {item.commits} {item.commits === 1 ? "commit" : "commits"}
+                    </span>
+                    {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  </button>
+                </div>
+                <div className="contrib-bar-track" aria-hidden="true">
+                  <div
+                    className={`contrib-bar-fill ${barToneClass(ratio)}`}
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
               </div>
-              <div className="contrib-bar-track" aria-hidden="true">
-                <div
-                  className={`contrib-bar-fill ${barToneClass(ratio)}`}
-                  style={{ width: `${pct}%` }}
-                />
-              </div>
+
+              {isExpanded && (
+                <div className="contrib-inline-commits">
+                  {isLoadingRow ? (
+                    <div className="contrib-inline-status">Loading commits...</div>
+                  ) : rowError ? (
+                    <div className="contrib-inline-status contrib-inline-error">{rowError}</div>
+                  ) : !commitsList || commitsList.length === 0 ? (
+                    <div className="contrib-inline-status">No matching commits found.</div>
+                  ) : (
+                    <>
+                      {commitsList.map((c) => (
+                        <button
+                          key={c.hash}
+                          type="button"
+                          className="contrib-inline-commit-row"
+                          onClick={() => onOpenRepoCommit(item.repoPath, c.hash)}
+                          title={`${c.shortHash} — ${c.subject} (Click to inspect in History)`}
+                        >
+                          <span className="contrib-inline-sha">{c.shortHash}</span>
+                          <span className="contrib-inline-subject">{c.subject}</span>
+                          <span className="contrib-inline-date">{c.dateLabel}</span>
+                        </button>
+                      ))}
+                      {item.commits > commitsList.length && (
+                        <div className="contrib-inline-more">
+                          Showing latest {commitsList.length} of {item.commits} commits ·{" "}
+                          <button
+                            type="button"
+                            className="contrib-inline-more-link"
+                            onClick={() => onOpenRepoHistory(item.repoPath)}
+                          >
+                            Open full history
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           );
         })}
@@ -731,9 +884,38 @@ export function ContributionsView({
               </div>
 
               <div className="contrib-heatmap-footer">
-                <span className="contrib-heatmap-note">
-                  Counted from local non-merge commits across tracked repositories
-                </span>
+                <div className="contrib-counting-options">
+                  <div
+                    className="contrib-mini-segment"
+                    role="group"
+                    aria-label="Branch counting scope"
+                  >
+                    <button
+                      type="button"
+                      className={`contrib-mini-btn${allBranches ? " active" : ""}`}
+                      onClick={() => setAllBranches(true)}
+                    >
+                      All branches
+                    </button>
+                    <button
+                      type="button"
+                      className={`contrib-mini-btn${!allBranches ? " active" : ""}`}
+                      onClick={() => setAllBranches(false)}
+                    >
+                      Current branch
+                    </button>
+                  </div>
+
+                  <label className="contrib-merge-toggle">
+                    <input
+                      type="checkbox"
+                      checked={includeMerges}
+                      onChange={(e) => setIncludeMerges(e.target.checked)}
+                    />
+                    <span>Include merges</span>
+                  </label>
+                </div>
+
                 <div className="contrib-legend" aria-label="Contribution intensity legend">
                   <span>Less</span>
                   <span className="contrib-legend-swatch contrib-level-0" />
@@ -819,7 +1001,13 @@ export function ContributionsView({
                               <ChevronsUpDown size={14} />
                             </button>
                           </div>
-                          {!collapsed && renderRepoRows(selectedDayBreakdowns)}
+                          {!collapsed &&
+                            renderRepoRows(
+                              groupKey,
+                              selectedDate,
+                              selectedDate,
+                              selectedDayBreakdowns
+                            )}
                         </div>
                       </div>
                     )}
@@ -869,7 +1057,19 @@ export function ContributionsView({
                             <ChevronsUpDown size={14} />
                           </button>
                         </div>
-                        {!collapsed && renderRepoRows(m.repos ?? [])}
+                        {!collapsed && (() => {
+                          const range = monthDateRange(
+                            m.monthKey,
+                            report?.startDate,
+                            report?.endDate
+                          );
+                          return renderRepoRows(
+                            groupKey,
+                            range.startDate,
+                            range.endDate,
+                            m.repos ?? []
+                          );
+                        })()}
                       </div>
                     </div>
                   </div>

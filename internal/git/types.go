@@ -171,6 +171,17 @@ type ActivityRepoBreakdown struct {
 	Commits  int    `json:"commits"`
 }
 
+// ActivityCommit is a lightweight commit entry shown when expanding a repository
+// row inline inside the Contributions / Activity timeline.
+type ActivityCommit struct {
+	Hash      string `json:"hash"`
+	ShortHash string `json:"shortHash"`
+	Subject   string `json:"subject"`
+	Author    string `json:"author"`
+	DateISO   string `json:"dateISO"`
+	DateLabel string `json:"dateLabel"`
+}
+
 // ActivityMonth groups repository commit breakdowns for one calendar month.
 type ActivityMonth struct {
 	MonthKey     string                  `json:"monthKey"` // YYYY-MM

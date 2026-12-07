@@ -11,6 +11,19 @@ export interface ActivityAuthor {
 }
 
 /**
+ * ActivityCommit is a lightweight commit entry shown when expanding a repository
+ * row inline inside the Contributions / Activity timeline.
+ */
+export interface ActivityCommit {
+    "hash": string;
+    "shortHash": string;
+    "subject": string;
+    "author": string;
+    "dateISO": string;
+    "dateLabel": string;
+}
+
+/**
  * ActivityMonth groups repository commit breakdowns for one calendar month.
  */
 export interface ActivityMonth {

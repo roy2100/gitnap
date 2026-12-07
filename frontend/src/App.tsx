@@ -201,6 +201,7 @@ export function App() {
   const repoSeqRef = useRef(0);
   const commitsSeqRef = useRef(0);
   const detailSeqRef = useRef(0);
+  const pendingCommitHashRef = useRef("");
   const diffSeqRef = useRef(0);
   const lastRefreshMsRef = useRef(Date.now());
   const isRefreshingRef = useRef(false);
@@ -461,15 +462,21 @@ export function App() {
       setBranchList(branches ?? null);
       setIncomingCommits(safeIncoming);
 
+      const pendingHash = pendingCommitHashRef.current;
+      if (pendingHash) {
+        pendingCommitHashRef.current = "";
+      }
       const curHash = selectedCommitHashRef.current;
       const keepCurHash =
         preserveSelection &&
         Boolean(curHash) &&
         (safeCommits.some((c) => c.hash === curHash) ||
           incomingSet.has(curHash));
-      const nextHash = keepCurHash
-        ? curHash
-        : (safeCommits[0]?.hash ?? safeIncoming[0]?.hash ?? "");
+      const nextHash = pendingHash
+        ? pendingHash
+        : keepCurHash
+          ? curHash
+          : (safeCommits[0]?.hash ?? safeIncoming[0]?.hash ?? "");
       setSelectedCommitHash(nextHash);
       return nextHash;
     },
@@ -1059,6 +1066,22 @@ export function App() {
             setActiveTab("history");
             setActivityOpen(false);
             if (repoPath !== activeRepoPath) {
+              void handleSelectRepo(repoPath);
+            }
+          }}
+          onOpenRepoCommit={(repoPath, hash) => {
+            setActiveTab("history");
+            setActivityOpen(false);
+            setForceLoadDiff(false);
+            if (repoPath === activeRepoPath) {
+              setCommitFilter("");
+              setDebouncedCommitFilter("");
+              setSelectedCommitFile(null);
+              setDiff(null);
+              setDiffError("");
+              setSelectedCommitHash(hash);
+            } else {
+              pendingCommitHashRef.current = hash;
               void handleSelectRepo(repoPath);
             }
           }}

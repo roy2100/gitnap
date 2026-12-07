@@ -42,6 +42,6 @@ Add a GitHub-style **Contributions & Activity** dashboard to `GitNap` matching t
   - `TopBar` `Activity` toggle button (`frontend/src/components/TopBar.tsx`) positioned between Sync and Refresh, wired in `frontend/src/App.tsx` with repo-click jump-to-History and `Cmd+R` refresh support.
   - Full-width `ContributionsView` (`frontend/src/components/ContributionsView.tsx`) and Nordic Air styles (`frontend/src/styles/app.css`) with year/repo/author filters, 4 KPI cards, 53-week botanical-green heatmap with tooltip & day selection, and chronological Activity timeline with proportional bars and pagination.
 - **Deviations**: None.
-- **High-leverage follow-ups**:
-  - Expand a repository row inline inside the Activity timeline to preview individual commit subjects for that day/month without leaving the page.
-  - Optional toggle in the heatmap footer to include/exclude merge commits or restrict to the current branch vs `--all`.
+- **High-leverage follow-ups (shipped)**:
+  - Inline expandable commit list per repository row in the Activity timeline (`GetContributionCommits`), with direct click-through to that exact commit in `History` (even across repositories).
+  - Heatmap footer counting scope controls: `All branches / Current branch` toggle and `Include merges` toggle.
