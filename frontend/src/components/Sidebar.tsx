@@ -145,6 +145,30 @@ export function Sidebar({
     target?.focus({ preventScroll: true });
   }, [activeTab, historyListRef]);
 
+  // Ensure the selected commit is scrolled into view when switching to History
+  // or jumping directly to a commit from the Contributions / Activity view.
+  useEffect(() => {
+    if (activeTab !== "history" || !selectedCommitHash) return;
+    const idx = commits.findIndex((c) => c.hash === selectedCommitHash);
+    if (idx < 0) return;
+
+    const raf = requestAnimationFrame(() => {
+      const el = historyListRef.current;
+      if (!el) return;
+      const viewTop = el.scrollTop;
+      const viewBottom = viewTop + el.clientHeight;
+      const item = rowVirtualizer
+        .getVirtualItems()
+        .find((v) => v.index === idx);
+      const isVisible =
+        item !== undefined && item.start >= viewTop && item.end <= viewBottom;
+      if (!isVisible) {
+        rowVirtualizer.scrollToIndex(idx, { align: "center" });
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [activeTab, selectedCommitHash, commits, historyListRef, rowVirtualizer]);
+
   const virtualItems = rowVirtualizer.getVirtualItems();
 
   useEffect(() => {
