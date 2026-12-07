@@ -576,7 +576,7 @@ export function ContributionsView({
     });
   }, []);
 
-  // Auto-expand short-window (7 days) and single-day views once per report/view switch
+  // Auto-expand short-window (7 days / 30 days) and single-day views once per report/view switch
   // so users immediately see commit subjects without clicking every repository row.
   useEffect(() => {
     if (!report || loading) return;
@@ -596,9 +596,13 @@ export function ContributionsView({
       return;
     }
 
-    if (effectiveWindow === "7d" && groupBy === "repo") {
-      const groupKey = `window:7d:${windowData.startDate}:${windowData.endDate}`;
-      const rows = windowData.repos.slice(0, AUTO_EXPAND_MAX_WINDOW_REPOS).map((item) => ({
+    if ((effectiveWindow === "7d" || effectiveWindow === "30d") && groupBy === "repo") {
+      const groupKey = `window:${effectiveWindow}:${windowData.startDate}:${windowData.endDate}`;
+      const sourceRepos =
+        effectiveWindow === "30d"
+          ? windowData.repos
+          : windowData.repos.slice(0, AUTO_EXPAND_MAX_WINDOW_REPOS);
+      const rows = sourceRepos.map((item) => ({
         periodKey: groupKey,
         repoPath: item.repoPath,
         startDate: windowData.startDate,
@@ -608,7 +612,8 @@ export function ContributionsView({
       return;
     }
 
-    if (effectiveWindow === "7d" && groupBy === "day") {
+    if ((effectiveWindow === "7d" || effectiveWindow === "30d") && groupBy === "day") {
+      const maxRows = effectiveWindow === "30d" ? Infinity : AUTO_EXPAND_MAX_WINDOW_DAY_ROWS;
       const rows: { periodKey: string; repoPath: string; startDate: string; endDate: string }[] =
         [];
       for (const d of windowData.days) {
@@ -620,9 +625,9 @@ export function ContributionsView({
             startDate: d.date,
             endDate: d.date,
           });
-          if (rows.length >= AUTO_EXPAND_MAX_WINDOW_DAY_ROWS) break;
+          if (rows.length >= maxRows) break;
         }
-        if (rows.length >= AUTO_EXPAND_MAX_WINDOW_DAY_ROWS) break;
+        if (rows.length >= maxRows) break;
       }
       expandRowsBatch(rows);
     }
