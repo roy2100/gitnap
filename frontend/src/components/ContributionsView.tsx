@@ -37,6 +37,23 @@ interface MonthLabelPos {
   colIndex: number;
 }
 
+type ActivityWindow = "7d" | "30d" | "all";
+type ActivityGroupBy = "repo" | "day";
+
+const AUTO_EXPAND_MAX_DAY_REPOS = 6;
+const AUTO_EXPAND_MAX_WINDOW_REPOS = 8;
+const AUTO_EXPAND_MAX_WINDOW_DAY_ROWS = 12;
+
+const WEEKDAY_LONG = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+
 const MONTH_SHORT = [
   "Jan",
   "Feb",
@@ -98,6 +115,45 @@ function formatTooltipDate(dateStr: string): string {
   const p = parseDateParts(dateStr);
   if (!p) return dateStr;
   return `${MONTH_SHORT[p.month - 1]} ${p.day}, ${p.year}`;
+}
+
+function formatDateRangeLabel(startDate: string, endDate: string): string {
+  if (!startDate || !endDate) return "";
+  if (startDate === endDate) return formatTooltipDate(startDate);
+  const s = parseDateParts(startDate);
+  const e = parseDateParts(endDate);
+  if (!s || !e) return `${startDate} – ${endDate}`;
+  if (s.year === e.year) {
+    return `${MONTH_SHORT[s.month - 1]} ${s.day} – ${MONTH_SHORT[e.month - 1]} ${e.day}, ${e.year}`;
+  }
+  return `${MONTH_SHORT[s.month - 1]} ${s.day}, ${s.year} – ${MONTH_SHORT[e.month - 1]} ${e.day}, ${e.year}`;
+}
+
+function shiftDateKey(dateStr: string, deltaDays: number): string {
+  const p = parseDateParts(dateStr);
+  if (!p) return "";
+  const dt = new Date(p.year, p.month - 1, p.day + deltaDays);
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  return `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}`;
+}
+
+function formatRelativeDayDivider(
+  dateStr: string,
+  todayStr: string
+): { main: string; sub: string } {
+  const p = parseDateParts(dateStr);
+  if (!p) return { main: dateStr, sub: "" };
+  if (todayStr && dateStr === todayStr) {
+    return { main: "Today", sub: formatTooltipDate(dateStr) };
+  }
+  if (todayStr && dateStr === shiftDateKey(todayStr, -1)) {
+    return { main: "Yesterday", sub: formatTooltipDate(dateStr) };
+  }
+  const dow = new Date(p.year, p.month - 1, p.day).getDay();
+  return {
+    main: `${WEEKDAY_LONG[dow]}, ${MONTH_SHORT[p.month - 1]} ${p.day}`,
+    sub: String(p.year),
+  };
 }
 
 function formatMonthParts(label: string): { month: string; year: string } {
@@ -206,8 +262,11 @@ export function ContributionsView({
   const [includeMerges, setIncludeMerges] = useState<boolean>(false);
   const [allBranches, setAllBranches] = useState<boolean>(true);
   const [selectedDate, setSelectedDate] = useState<string>("");
+  const [activityWindow, setActivityWindow] = useState<ActivityWindow>("7d");
+  const [groupBy, setGroupBy] = useState<ActivityGroupBy>("day");
 
   const [report, setReport] = useState<ContributionReport | null>(null);
+  const [reportVersion, setReportVersion] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>("");
 
@@ -215,6 +274,7 @@ export function ContributionsView({
   const [authorMenuOpen, setAuthorMenuOpen] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   const [visibleMonths, setVisibleMonths] = useState<number>(3);
+  const [visibleWindowDays, setVisibleWindowDays] = useState<number>(10);
 
   // Inline expanded commit lists keyed by `${periodKey}:${repoPath}`
   const [expandedRows, setExpandedRows] = useState<Set<string>>(() => new Set());
@@ -223,6 +283,8 @@ export function ContributionsView({
   const [inlineLoading, setInlineLoading] = useState<Record<string, boolean>>({});
   const [inlineErrors, setInlineErrors] = useState<Record<string, string>>({});
   const inlineEpochRef = useRef(0);
+  const fetchedRowKeysRef = useRef<Set<string>>(new Set());
+  const autoExpandedTokensRef = useRef<Set<string>>(new Set());
 
   const [hoveredCell, setHoveredCell] = useState<{
     date: string;
@@ -274,6 +336,8 @@ export function ContributionsView({
   const fetchReport = useCallback(async () => {
     const seq = ++seqRef.current;
     inlineEpochRef.current++;
+    fetchedRowKeysRef.current.clear();
+    autoExpandedTokensRef.current.clear();
     setExpandedRows(new Set());
     setInlineCommits({});
     setInlineVisibleCounts({});
@@ -292,6 +356,7 @@ export function ContributionsView({
       );
       if (seq !== seqRef.current) return;
       setReport(data);
+      setReportVersion((v) => v + 1);
     } catch (err) {
       if (seq !== seqRef.current) return;
       setError(err instanceof Error ? err.message : String(err));
@@ -306,11 +371,17 @@ export function ContributionsView({
     fetchReport();
   }, [fetchReport, refreshToken, repos]);
 
-  // Reset selected date and month pagination when year changes
+  // Reset selected date and pagination when year changes
   useEffect(() => {
     setSelectedDate("");
     setVisibleMonths(3);
+    setVisibleWindowDays(10);
   }, [selectedYear]);
+
+  // Reset day pagination when switching window or grouping
+  useEffect(() => {
+    setVisibleWindowDays(10);
+  }, [activityWindow, groupBy]);
 
   const { weeks, monthLabels } = useMemo(
     () => buildHeatmapWeeks(report?.days ?? []),
@@ -358,6 +429,77 @@ export function ContributionsView({
     [selectedDayBreakdowns]
   );
 
+  const effectiveWindow: ActivityWindow = selectedYear === 0 ? activityWindow : "all";
+  const isRecentWindow = !selectedDate && (effectiveWindow === "7d" || effectiveWindow === "30d");
+
+  const windowData = useMemo(() => {
+    const empty = {
+      startDate: "",
+      endDate: "",
+      totalCommits: 0,
+      repos: [] as ActivityRepoBreakdown[],
+      days: [] as { date: string; totalCommits: number; repos: ActivityRepoBreakdown[] }[],
+    };
+    if (selectedYear !== 0 || (effectiveWindow !== "7d" && effectiveWindow !== "30d")) {
+      return empty;
+    }
+    const allDays = report?.days ?? [];
+    if (allDays.length === 0) return empty;
+    const count = effectiveWindow === "7d" ? 7 : 30;
+    const slice = allDays.slice(-count);
+    if (slice.length === 0) return empty;
+
+    const startDate = slice[0].date;
+    const endDate = slice[slice.length - 1].date;
+    const dayDetails = report?.dayDetails ?? {};
+    const repoMap = new Map<string, ActivityRepoBreakdown>();
+    const activeDayList: { date: string; totalCommits: number; repos: ActivityRepoBreakdown[] }[] =
+      [];
+    let totalCommits = 0;
+
+    for (let i = slice.length - 1; i >= 0; i--) {
+      const dateKey = slice[i].date;
+      const dayRepos = dayDetails[dateKey] ?? [];
+      if (dayRepos.length === 0) continue;
+      let dayTotal = 0;
+      for (const r of dayRepos) {
+        dayTotal += r.commits;
+        const existing = repoMap.get(r.repoPath);
+        if (existing) {
+          existing.commits += r.commits;
+        } else {
+          repoMap.set(r.repoPath, {
+            repoPath: r.repoPath,
+            repoName: r.repoName,
+            commits: r.commits,
+          });
+        }
+      }
+      totalCommits += dayTotal;
+      activeDayList.push({
+        date: dateKey,
+        totalCommits: dayTotal,
+        repos: dayRepos,
+      });
+    }
+
+    const reposList = Array.from(repoMap.values()).sort((a, b) => {
+      if (a.commits !== b.commits) return b.commits - a.commits;
+      return a.repoName.toLowerCase().localeCompare(b.repoName.toLowerCase());
+    });
+
+    return {
+      startDate,
+      endDate,
+      totalCommits,
+      repos: reposList,
+      days: activeDayList,
+    };
+  }, [selectedYear, effectiveWindow, report?.days, report?.dayDetails]);
+
+  const displayedWindowDays = windowData.days.slice(0, visibleWindowDays);
+  const hasMoreWindowDays = windowData.days.length > visibleWindowDays;
+
   const months = report?.months ?? [];
   const displayedMonths = months.slice(0, visibleMonths);
   const hasMoreMonths = months.length > visibleMonths;
@@ -369,23 +511,12 @@ export function ContributionsView({
     ? `Local commits in ${selectedRepoEntry.name}`
     : `Aggregated from ${repos.length} local Git ${repos.length === 1 ? "repository" : "repositories"}`;
 
-  const handleToggleRepoRow = useCallback(
-    async (periodKey: string, repoPath: string, startDate: string, endDate: string) => {
-      const rowKey = `${periodKey}:${repoPath}`;
-      const willExpand = !expandedRows.has(rowKey);
-      setExpandedRows((prev) => {
-        const next = new Set(prev);
-        if (willExpand) {
-          next.add(rowKey);
-        } else {
-          next.delete(rowKey);
-        }
-        return next;
-      });
-
-      if (!willExpand || inlineCommits[rowKey] !== undefined || inlineLoading[rowKey]) {
+  const loadInlineCommits = useCallback(
+    async (rowKey: string, repoPath: string, startDate: string, endDate: string) => {
+      if (fetchedRowKeysRef.current.has(rowKey)) {
         return;
       }
+      fetchedRowKeysRef.current.add(rowKey);
 
       const epoch = inlineEpochRef.current;
       setInlineLoading((prev) => ({ ...prev, [rowKey]: true }));
@@ -403,6 +534,7 @@ export function ContributionsView({
         setInlineCommits((prev) => ({ ...prev, [rowKey]: list ?? [] }));
       } catch (err) {
         if (epoch !== inlineEpochRef.current) return;
+        fetchedRowKeysRef.current.delete(rowKey);
         setInlineErrors((prev) => ({
           ...prev,
           [rowKey]: err instanceof Error ? err.message : String(err),
@@ -413,7 +545,117 @@ export function ContributionsView({
         }
       }
     },
-    [expandedRows, inlineCommits, inlineLoading, selectedAuthor, includeMerges, allBranches]
+    [selectedAuthor, includeMerges, allBranches]
+  );
+
+  const expandRowsBatch = useCallback(
+    (rows: { periodKey: string; repoPath: string; startDate: string; endDate: string }[]) => {
+      if (rows.length === 0) return;
+      setExpandedRows((prev) => {
+        const next = new Set(prev);
+        for (const r of rows) {
+          next.add(`${r.periodKey}:${r.repoPath}`);
+        }
+        return next;
+      });
+      for (const r of rows) {
+        void loadInlineCommits(`${r.periodKey}:${r.repoPath}`, r.repoPath, r.startDate, r.endDate);
+      }
+    },
+    [loadInlineCommits]
+  );
+
+  const collapseRowsBatch = useCallback((rowKeys: string[]) => {
+    if (rowKeys.length === 0) return;
+    setExpandedRows((prev) => {
+      const next = new Set(prev);
+      for (const k of rowKeys) {
+        next.delete(k);
+      }
+      return next;
+    });
+  }, []);
+
+  // Auto-expand short-window (7 days) and single-day views once per report/view switch
+  // so users immediately see commit subjects without clicking every repository row.
+  useEffect(() => {
+    if (!report || loading) return;
+    const token = `${reportVersion}:${selectedDate ? `day:${selectedDate}` : `${effectiveWindow}:${groupBy}`}`;
+    if (autoExpandedTokensRef.current.has(token)) return;
+    autoExpandedTokensRef.current.add(token);
+
+    if (selectedDate) {
+      const groupKey = `day:${selectedDate}`;
+      const rows = selectedDayBreakdowns.slice(0, AUTO_EXPAND_MAX_DAY_REPOS).map((item) => ({
+        periodKey: groupKey,
+        repoPath: item.repoPath,
+        startDate: selectedDate,
+        endDate: selectedDate,
+      }));
+      expandRowsBatch(rows);
+      return;
+    }
+
+    if (effectiveWindow === "7d" && groupBy === "repo") {
+      const groupKey = `window:7d:${windowData.startDate}:${windowData.endDate}`;
+      const rows = windowData.repos.slice(0, AUTO_EXPAND_MAX_WINDOW_REPOS).map((item) => ({
+        periodKey: groupKey,
+        repoPath: item.repoPath,
+        startDate: windowData.startDate,
+        endDate: windowData.endDate,
+      }));
+      expandRowsBatch(rows);
+      return;
+    }
+
+    if (effectiveWindow === "7d" && groupBy === "day") {
+      const rows: { periodKey: string; repoPath: string; startDate: string; endDate: string }[] =
+        [];
+      for (const d of windowData.days) {
+        const groupKey = `day:${d.date}`;
+        for (const item of d.repos) {
+          rows.push({
+            periodKey: groupKey,
+            repoPath: item.repoPath,
+            startDate: d.date,
+            endDate: d.date,
+          });
+          if (rows.length >= AUTO_EXPAND_MAX_WINDOW_DAY_ROWS) break;
+        }
+        if (rows.length >= AUTO_EXPAND_MAX_WINDOW_DAY_ROWS) break;
+      }
+      expandRowsBatch(rows);
+    }
+  }, [
+    report,
+    reportVersion,
+    loading,
+    selectedDate,
+    selectedDayBreakdowns,
+    effectiveWindow,
+    groupBy,
+    windowData,
+    expandRowsBatch,
+  ]);
+
+  const handleToggleRepoRow = useCallback(
+    async (periodKey: string, repoPath: string, startDate: string, endDate: string) => {
+      const rowKey = `${periodKey}:${repoPath}`;
+      const willExpand = !expandedRows.has(rowKey);
+      setExpandedRows((prev) => {
+        const next = new Set(prev);
+        if (willExpand) {
+          next.add(rowKey);
+        } else {
+          next.delete(rowKey);
+        }
+        return next;
+      });
+
+      if (!willExpand) return;
+      await loadInlineCommits(rowKey, repoPath, startDate, endDate);
+    },
+    [expandedRows, loadInlineCommits]
   );
 
   const renderRepoRows = (
@@ -874,12 +1116,21 @@ export function ContributionsView({
                             );
                           }
                           const isSelected = selectedDate === cell.date;
+                          const isInWindow =
+                            isRecentWindow &&
+                            Boolean(windowData.startDate) &&
+                            cell.date >= windowData.startDate &&
+                            cell.date <= windowData.endDate;
+                          const isOutOfWindow =
+                            isRecentWindow && Boolean(windowData.startDate) && !isInWindow;
                           return (
                             <button
                               key={cell.date}
                               type="button"
                               className={`contrib-cell contrib-level-${cell.level}${
                                 isSelected ? " selected" : ""
+                              }${isInWindow ? " in-window" : ""}${
+                                isOutOfWindow ? " out-of-window" : ""
                               }`}
                               style={{
                                 gridColumn: colIdx + 1,
@@ -959,8 +1210,64 @@ export function ContributionsView({
           <div className="contrib-timeline-header">
             <h2 className="contrib-section-title">Contribution activity</h2>
 
-            {selectedDate && (
-              <div className="contrib-timeline-filters">
+            <div className="contrib-timeline-filters">
+              {selectedYear === 0 && (
+                <div
+                  className="contrib-mini-segment"
+                  role="tablist"
+                  aria-label="Activity time window"
+                >
+                  {(
+                    [
+                      { id: "7d", label: "7 days" },
+                      { id: "30d", label: "30 days" },
+                      { id: "all", label: "All" },
+                    ] as const
+                  ).map((opt) => {
+                    const isActive = !selectedDate && effectiveWindow === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        className={`contrib-mini-btn${isActive ? " active" : ""}`}
+                        onClick={() => {
+                          setSelectedDate("");
+                          setActivityWindow(opt.id);
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {isRecentWindow && (
+                <div
+                  className="contrib-mini-segment"
+                  role="group"
+                  aria-label="Group activity by"
+                >
+                  <button
+                    type="button"
+                    className={`contrib-mini-btn${groupBy === "day" ? " active" : ""}`}
+                    onClick={() => setGroupBy("day")}
+                  >
+                    By day
+                  </button>
+                  <button
+                    type="button"
+                    className={`contrib-mini-btn${groupBy === "repo" ? " active" : ""}`}
+                    onClick={() => setGroupBy("repo")}
+                  >
+                    By repo
+                  </button>
+                </div>
+              )}
+
+              {selectedDate && selectedYear !== 0 && (
                 <button
                   type="button"
                   className="contrib-chip"
@@ -968,6 +1275,9 @@ export function ContributionsView({
                 >
                   All
                 </button>
+              )}
+
+              {selectedDate && (
                 <button
                   type="button"
                   className="contrib-chip contrib-chip-selected"
@@ -977,8 +1287,8 @@ export function ContributionsView({
                   <span>Selected day: {formatShortDate(selectedDate)}</span>
                   <X size={12} />
                 </button>
-              </div>
-            )}
+              )}
+            </div>
           </div>
 
           {selectedDate ? (
@@ -1039,6 +1349,169 @@ export function ContributionsView({
                 );
               })()}
             </div>
+          ) : isRecentWindow ? (
+            loading && !report ? (
+              <div className="contrib-empty-timeline">Loading contribution activity...</div>
+            ) : windowData.totalCommits === 0 ? (
+              <div className="contrib-empty-timeline">
+                <span>
+                  No commits recorded in the last {effectiveWindow === "7d" ? "7 days" : "30 days"}.
+                </span>{" "}
+                {effectiveWindow === "7d" ? (
+                  <button
+                    type="button"
+                    className="contrib-inline-more-link"
+                    onClick={() => setActivityWindow("30d")}
+                  >
+                    View last 30 days
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="contrib-inline-more-link"
+                    onClick={() => setActivityWindow("all")}
+                  >
+                    View all activity
+                  </button>
+                )}
+              </div>
+            ) : groupBy === "repo" ? (
+              <div className="contrib-timeline">
+                {(() => {
+                  const groupKey = `window:${effectiveWindow}:${windowData.startDate}:${windowData.endDate}`;
+                  const collapsed = collapsedGroups.has(groupKey);
+                  const allRowKeys = windowData.repos.map((r) => `${groupKey}:${r.repoPath}`);
+                  const allExpanded =
+                    allRowKeys.length > 0 && allRowKeys.every((k) => expandedRows.has(k));
+                  const rangeLabel = formatDateRangeLabel(
+                    windowData.startDate,
+                    windowData.endDate
+                  );
+                  return (
+                    <div className="contrib-timeline-group">
+                      <div className="contrib-date-divider">
+                        <span className="contrib-date-label">
+                          <strong>
+                            {effectiveWindow === "7d" ? "Last 7 days" : "Last 30 days"}
+                          </strong>{" "}
+                          {rangeLabel}
+                        </span>
+                        <span className="contrib-date-line" />
+                      </div>
+
+                      <div className="contrib-timeline-entry">
+                        <div className="contrib-timeline-rail" />
+                        <div className="contrib-timeline-node">
+                          <GitCommitHorizontal size={14} />
+                        </div>
+                        <div className="contrib-timeline-content">
+                          <div className="contrib-entry-header">
+                            <span className="contrib-entry-title">
+                              Created {windowData.totalCommits}{" "}
+                              {windowData.totalCommits === 1 ? "commit" : "commits"} in{" "}
+                              {windowData.repos.length}{" "}
+                              {windowData.repos.length === 1 ? "repository" : "repositories"}
+                            </span>
+                            <div className="contrib-entry-actions">
+                              {!collapsed && windowData.repos.length > 0 && (
+                                <button
+                                  type="button"
+                                  className="contrib-expand-all-btn"
+                                  onClick={() => {
+                                    if (allExpanded) {
+                                      collapseRowsBatch(allRowKeys);
+                                    } else {
+                                      expandRowsBatch(
+                                        windowData.repos.map((r) => ({
+                                          periodKey: groupKey,
+                                          repoPath: r.repoPath,
+                                          startDate: windowData.startDate,
+                                          endDate: windowData.endDate,
+                                        }))
+                                      );
+                                    }
+                                  }}
+                                >
+                                  {allExpanded ? "Collapse all" : "Expand all"}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="contrib-collapse-btn"
+                                onClick={() => toggleGroup(groupKey)}
+                                aria-label={collapsed ? "Expand details" : "Collapse details"}
+                              >
+                                <ChevronsUpDown size={14} />
+                              </button>
+                            </div>
+                          </div>
+                          {!collapsed &&
+                            renderRepoRows(
+                              groupKey,
+                              windowData.startDate,
+                              windowData.endDate,
+                              windowData.repos
+                            )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            ) : (
+              <div className="contrib-timeline">
+                {displayedWindowDays.map((d) => {
+                  const { main, sub } = formatRelativeDayDivider(d.date, report?.endDate ?? "");
+                  const groupKey = `day:${d.date}`;
+                  const collapsed = collapsedGroups.has(groupKey);
+                  return (
+                    <div key={d.date} className="contrib-timeline-group">
+                      <div className="contrib-date-divider">
+                        <span className="contrib-date-label">
+                          <strong>{main}</strong> {sub}
+                        </span>
+                        <span className="contrib-date-line" />
+                      </div>
+
+                      <div className="contrib-timeline-entry">
+                        <div className="contrib-timeline-rail" />
+                        <div className="contrib-timeline-node">
+                          <GitCommitHorizontal size={14} />
+                        </div>
+                        <div className="contrib-timeline-content">
+                          <div className="contrib-entry-header">
+                            <span className="contrib-entry-title">
+                              Created {d.totalCommits}{" "}
+                              {d.totalCommits === 1 ? "commit" : "commits"} in {d.repos.length}{" "}
+                              {d.repos.length === 1 ? "repository" : "repositories"}
+                            </span>
+                            <button
+                              type="button"
+                              className="contrib-collapse-btn"
+                              onClick={() => toggleGroup(groupKey)}
+                              aria-label={collapsed ? "Expand details" : "Collapse details"}
+                            >
+                              <ChevronsUpDown size={14} />
+                            </button>
+                          </div>
+                          {!collapsed && renderRepoRows(groupKey, d.date, d.date, d.repos)}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {hasMoreWindowDays && (
+                  <button
+                    type="button"
+                    className="contrib-show-more"
+                    onClick={() => setVisibleWindowDays((n) => n + 10)}
+                  >
+                    Show more days ({windowData.days.length - displayedWindowDays.length} more)
+                  </button>
+                )}
+              </div>
+            )
           ) : months.length === 0 ? (
             <div className="contrib-empty-timeline">
               {loading

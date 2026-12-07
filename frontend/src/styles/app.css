@@ -2511,10 +2511,19 @@ td.diff-marker.diff-line-empty {
   padding: 0;
   border: none;
   border-radius: 2.5px;
-  transition: transform 0.08s ease, box-shadow 0.08s ease;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, opacity 0.14s ease;
+}
+
+.contrib-cell.out-of-window {
+  opacity: 0.52;
+}
+
+.contrib-cell.in-window {
+  box-shadow: 0 0 0 1px rgba(2, 132, 199, 0.36);
 }
 
 .contrib-cell:not(.contrib-cell-placeholder):hover {
+  opacity: 1;
   transform: scale(1.14);
   z-index: 2;
   position: relative;
@@ -2663,7 +2672,8 @@ td.diff-marker.diff-line-empty {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px 12px;
 }
 
 .contrib-section-title {
@@ -2677,7 +2687,8 @@ td.diff-marker.diff-line-empty {
 .contrib-timeline-filters {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .contrib-chip {
@@ -2810,6 +2821,31 @@ td.diff-marker.diff-line-empty {
   font-size: 13.5px;
   font-weight: var(--font-weight-medium);
   color: var(--text-primary);
+}
+
+.contrib-entry-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.contrib-expand-all-btn {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border-primary);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.contrib-expand-all-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: #cbd5e1;
 }
 
 .contrib-collapse-btn {
