@@ -11,7 +11,7 @@ info:
   description: "Minimal local Git GUI for macOS"
   copyright: "(c) 2026, roy2100"
   comments: "Minimal local Git GUI for macOS"
-  version: "0.3.1"
+  version: "0.3.2"
   # cfBundleIconName: "appicon" # The macOS icon name in Assets.car icon bundles (optional)
   #                               # Should match the name of your .icon file without the extension
   #                               # If not set and Assets.car exists, defaults to "appicon"
