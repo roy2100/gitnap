@@ -40,10 +40,6 @@ interface MonthLabelPos {
 type ActivityWindow = "7d" | "30d" | "all";
 type ActivityGroupBy = "repo" | "day";
 
-const AUTO_EXPAND_MAX_DAY_REPOS = 6;
-const AUTO_EXPAND_MAX_WINDOW_REPOS = 8;
-const AUTO_EXPAND_MAX_WINDOW_DAY_ROWS = 12;
-
 const WEEKDAY_LONG = [
   "Sunday",
   "Monday",
@@ -266,7 +262,6 @@ export function ContributionsView({
   const [groupBy, setGroupBy] = useState<ActivityGroupBy>("day");
 
   const [report, setReport] = useState<ContributionReport | null>(null);
-  const [reportVersion, setReportVersion] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>("");
 
@@ -276,15 +271,15 @@ export function ContributionsView({
   const [visibleMonths, setVisibleMonths] = useState<number>(3);
   const [visibleWindowDays, setVisibleWindowDays] = useState<number>(10);
 
-  // Inline expanded commit lists keyed by `${periodKey}:${repoPath}`
-  const [expandedRows, setExpandedRows] = useState<Set<string>>(() => new Set());
+  // Global toggle for expanding commit rows (default expanded), with per-row overrides keyed by `${periodKey}:${repoPath}`
+  const [expandCommits, setExpandCommits] = useState<boolean>(true);
+  const [rowOverrides, setRowOverrides] = useState<Set<string>>(() => new Set());
   const [inlineCommits, setInlineCommits] = useState<Record<string, ActivityCommit[]>>({});
   const [inlineVisibleCounts, setInlineVisibleCounts] = useState<Record<string, number>>({});
   const [inlineLoading, setInlineLoading] = useState<Record<string, boolean>>({});
   const [inlineErrors, setInlineErrors] = useState<Record<string, string>>({});
   const inlineEpochRef = useRef(0);
   const fetchedRowKeysRef = useRef<Set<string>>(new Set());
-  const autoExpandedTokensRef = useRef<Set<string>>(new Set());
 
   const [hoveredCell, setHoveredCell] = useState<{
     date: string;
@@ -337,8 +332,7 @@ export function ContributionsView({
     const seq = ++seqRef.current;
     inlineEpochRef.current++;
     fetchedRowKeysRef.current.clear();
-    autoExpandedTokensRef.current.clear();
-    setExpandedRows(new Set());
+    setRowOverrides(new Set());
     setInlineCommits({});
     setInlineVisibleCounts({});
     setInlineLoading({});
@@ -356,7 +350,6 @@ export function ContributionsView({
       );
       if (seq !== seqRef.current) return;
       setReport(data);
-      setReportVersion((v) => v + 1);
     } catch (err) {
       if (seq !== seqRef.current) return;
       setError(err instanceof Error ? err.message : String(err));
@@ -497,11 +490,17 @@ export function ContributionsView({
     };
   }, [selectedYear, effectiveWindow, report?.days, report?.dayDetails]);
 
-  const displayedWindowDays = windowData.days.slice(0, visibleWindowDays);
+  const displayedWindowDays = useMemo(
+    () => windowData.days.slice(0, visibleWindowDays),
+    [windowData.days, visibleWindowDays]
+  );
   const hasMoreWindowDays = windowData.days.length > visibleWindowDays;
 
-  const months = report?.months ?? [];
-  const displayedMonths = months.slice(0, visibleMonths);
+  const months = useMemo(() => report?.months ?? [], [report?.months]);
+  const displayedMonths = useMemo(
+    () => months.slice(0, visibleMonths),
+    [months, visibleMonths]
+  );
   const hasMoreMonths = months.length > visibleMonths;
 
   const headingCount = (report?.totalCommits ?? 0).toLocaleString();
@@ -548,76 +547,54 @@ export function ContributionsView({
     [selectedAuthor, includeMerges, allBranches]
   );
 
-  const expandRowsBatch = useCallback(
-    (rows: { periodKey: string; repoPath: string; startDate: string; endDate: string }[]) => {
-      if (rows.length === 0) return;
-      setExpandedRows((prev) => {
-        const next = new Set(prev);
-        for (const r of rows) {
-          next.add(`${r.periodKey}:${r.repoPath}`);
-        }
-        return next;
-      });
-      for (const r of rows) {
-        void loadInlineCommits(`${r.periodKey}:${r.repoPath}`, r.repoPath, r.startDate, r.endDate);
-      }
-    },
-    [loadInlineCommits]
+  const isRowExpanded = useCallback(
+    (rowKey: string) => (expandCommits ? !rowOverrides.has(rowKey) : rowOverrides.has(rowKey)),
+    [expandCommits, rowOverrides]
   );
 
-  const collapseRowsBatch = useCallback((rowKeys: string[]) => {
-    if (rowKeys.length === 0) return;
-    setExpandedRows((prev) => {
-      const next = new Set(prev);
-      for (const k of rowKeys) {
-        next.delete(k);
-      }
-      return next;
-    });
-  }, []);
+  const handleToggleExpandCommits = () => {
+    setExpandCommits((prev) => !prev);
+    setRowOverrides(new Set());
+  };
 
-  // Auto-expand short-window (7 days / 30 days) and single-day views once per report/view switch
-  // so users immediately see commit subjects without clicking every repository row.
-  useEffect(() => {
-    if (!report || loading) return;
-    const token = `${reportVersion}:${selectedDate ? `day:${selectedDate}` : `${effectiveWindow}:${groupBy}`}`;
-    if (autoExpandedTokensRef.current.has(token)) return;
-    autoExpandedTokensRef.current.add(token);
+  const visibleRepoRows = useMemo(() => {
+    if (!report) return [];
+    const rows: { periodKey: string; repoPath: string; startDate: string; endDate: string }[] = [];
 
     if (selectedDate) {
       const groupKey = `day:${selectedDate}`;
-      const rows = selectedDayBreakdowns.slice(0, AUTO_EXPAND_MAX_DAY_REPOS).map((item) => ({
-        periodKey: groupKey,
-        repoPath: item.repoPath,
-        startDate: selectedDate,
-        endDate: selectedDate,
-      }));
-      expandRowsBatch(rows);
-      return;
+      if (!collapsedGroups.has(groupKey)) {
+        for (const item of selectedDayBreakdowns) {
+          rows.push({
+            periodKey: groupKey,
+            repoPath: item.repoPath,
+            startDate: selectedDate,
+            endDate: selectedDate,
+          });
+        }
+      }
+      return rows;
     }
 
-    if ((effectiveWindow === "7d" || effectiveWindow === "30d") && groupBy === "repo") {
+    if (isRecentWindow && groupBy === "repo") {
       const groupKey = `window:${effectiveWindow}:${windowData.startDate}:${windowData.endDate}`;
-      const sourceRepos =
-        effectiveWindow === "30d"
-          ? windowData.repos
-          : windowData.repos.slice(0, AUTO_EXPAND_MAX_WINDOW_REPOS);
-      const rows = sourceRepos.map((item) => ({
-        periodKey: groupKey,
-        repoPath: item.repoPath,
-        startDate: windowData.startDate,
-        endDate: windowData.endDate,
-      }));
-      expandRowsBatch(rows);
-      return;
+      if (!collapsedGroups.has(groupKey)) {
+        for (const item of windowData.repos) {
+          rows.push({
+            periodKey: groupKey,
+            repoPath: item.repoPath,
+            startDate: windowData.startDate,
+            endDate: windowData.endDate,
+          });
+        }
+      }
+      return rows;
     }
 
-    if ((effectiveWindow === "7d" || effectiveWindow === "30d") && groupBy === "day") {
-      const maxRows = effectiveWindow === "30d" ? Infinity : AUTO_EXPAND_MAX_WINDOW_DAY_ROWS;
-      const rows: { periodKey: string; repoPath: string; startDate: string; endDate: string }[] =
-        [];
-      for (const d of windowData.days) {
+    if (isRecentWindow && groupBy === "day") {
+      for (const d of displayedWindowDays) {
         const groupKey = `day:${d.date}`;
+        if (collapsedGroups.has(groupKey)) continue;
         for (const item of d.repos) {
           rows.push({
             periodKey: groupKey,
@@ -625,42 +602,67 @@ export function ContributionsView({
             startDate: d.date,
             endDate: d.date,
           });
-          if (rows.length >= maxRows) break;
         }
-        if (rows.length >= maxRows) break;
       }
-      expandRowsBatch(rows);
+      return rows;
     }
+
+    for (const m of displayedMonths) {
+      const groupKey = `month:${m.monthKey}`;
+      if (collapsedGroups.has(groupKey)) continue;
+      const range = monthDateRange(m.monthKey, report.startDate, report.endDate);
+      for (const item of m.repos ?? []) {
+        rows.push({
+          periodKey: groupKey,
+          repoPath: item.repoPath,
+          startDate: range.startDate,
+          endDate: range.endDate,
+        });
+      }
+    }
+    return rows;
   }, [
     report,
-    reportVersion,
-    loading,
     selectedDate,
     selectedDayBreakdowns,
-    effectiveWindow,
+    isRecentWindow,
     groupBy,
+    effectiveWindow,
     windowData,
-    expandRowsBatch,
+    displayedWindowDays,
+    displayedMonths,
+    collapsedGroups,
   ]);
 
+  // Fetch inline commits for all currently visible & expanded repository rows.
+  useEffect(() => {
+    if (!report || loading) return;
+    for (const row of visibleRepoRows) {
+      const rowKey = `${row.periodKey}:${row.repoPath}`;
+      if (isRowExpanded(rowKey)) {
+        void loadInlineCommits(rowKey, row.repoPath, row.startDate, row.endDate);
+      }
+    }
+  }, [report, loading, visibleRepoRows, isRowExpanded, loadInlineCommits]);
+
   const handleToggleRepoRow = useCallback(
-    async (periodKey: string, repoPath: string, startDate: string, endDate: string) => {
+    (periodKey: string, repoPath: string, startDate: string, endDate: string) => {
       const rowKey = `${periodKey}:${repoPath}`;
-      const willExpand = !expandedRows.has(rowKey);
-      setExpandedRows((prev) => {
+      const willExpand = !isRowExpanded(rowKey);
+      setRowOverrides((prev) => {
         const next = new Set(prev);
-        if (willExpand) {
-          next.add(rowKey);
-        } else {
+        if (next.has(rowKey)) {
           next.delete(rowKey);
+        } else {
+          next.add(rowKey);
         }
         return next;
       });
-
-      if (!willExpand) return;
-      await loadInlineCommits(rowKey, repoPath, startDate, endDate);
+      if (willExpand) {
+        void loadInlineCommits(rowKey, repoPath, startDate, endDate);
+      }
     },
-    [expandedRows, loadInlineCommits]
+    [isRowExpanded, loadInlineCommits]
   );
 
   const renderRepoRows = (
@@ -676,7 +678,7 @@ export function ContributionsView({
           const ratio = item.commits / maxCommits;
           const pct = Math.max(4, Math.round(ratio * 100));
           const rowKey = `${periodKey}:${item.repoPath}`;
-          const isExpanded = expandedRows.has(rowKey);
+          const isExpanded = isRowExpanded(rowKey);
           const commitsList = inlineCommits[rowKey];
           const isLoadingRow = Boolean(inlineLoading[rowKey]);
           const rowError = inlineErrors[rowKey];
@@ -1272,6 +1274,17 @@ export function ContributionsView({
                 </div>
               )}
 
+              <button
+                type="button"
+                className={`contrib-chip${expandCommits ? " contrib-chip-selected" : ""}`}
+                aria-pressed={expandCommits}
+                onClick={handleToggleExpandCommits}
+                title={expandCommits ? "Collapse all commit lists" : "Expand all commit lists"}
+              >
+                <GitCommitHorizontal size={12} />
+                <span>Show commits</span>
+              </button>
+
               {selectedDate && selectedYear !== 0 && (
                 <button
                   type="button"
@@ -1385,9 +1398,6 @@ export function ContributionsView({
                 {(() => {
                   const groupKey = `window:${effectiveWindow}:${windowData.startDate}:${windowData.endDate}`;
                   const collapsed = collapsedGroups.has(groupKey);
-                  const allRowKeys = windowData.repos.map((r) => `${groupKey}:${r.repoPath}`);
-                  const allExpanded =
-                    allRowKeys.length > 0 && allRowKeys.every((k) => expandedRows.has(k));
                   const rangeLabel = formatDateRangeLabel(
                     windowData.startDate,
                     windowData.endDate
@@ -1417,38 +1427,14 @@ export function ContributionsView({
                               {windowData.repos.length}{" "}
                               {windowData.repos.length === 1 ? "repository" : "repositories"}
                             </span>
-                            <div className="contrib-entry-actions">
-                              {!collapsed && windowData.repos.length > 0 && (
-                                <button
-                                  type="button"
-                                  className="contrib-expand-all-btn"
-                                  onClick={() => {
-                                    if (allExpanded) {
-                                      collapseRowsBatch(allRowKeys);
-                                    } else {
-                                      expandRowsBatch(
-                                        windowData.repos.map((r) => ({
-                                          periodKey: groupKey,
-                                          repoPath: r.repoPath,
-                                          startDate: windowData.startDate,
-                                          endDate: windowData.endDate,
-                                        }))
-                                      );
-                                    }
-                                  }}
-                                >
-                                  {allExpanded ? "Collapse all" : "Expand all"}
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                className="contrib-collapse-btn"
-                                onClick={() => toggleGroup(groupKey)}
-                                aria-label={collapsed ? "Expand details" : "Collapse details"}
-                              >
-                                <ChevronsUpDown size={14} />
-                              </button>
-                            </div>
+                            <button
+                              type="button"
+                              className="contrib-collapse-btn"
+                              onClick={() => toggleGroup(groupKey)}
+                              aria-label={collapsed ? "Expand details" : "Collapse details"}
+                            >
+                              <ChevronsUpDown size={14} />
+                            </button>
                           </div>
                           {!collapsed &&
                             renderRepoRows(
