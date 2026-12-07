@@ -370,15 +370,13 @@ export function ContributionsView({
   const handleToggleRepoRow = useCallback(
     async (periodKey: string, repoPath: string, startDate: string, endDate: string) => {
       const rowKey = `${periodKey}:${repoPath}`;
-      let willExpand = false;
+      const willExpand = !expandedRows.has(rowKey);
       setExpandedRows((prev) => {
         const next = new Set(prev);
-        if (next.has(rowKey)) {
-          next.delete(rowKey);
-          willExpand = false;
-        } else {
+        if (willExpand) {
           next.add(rowKey);
-          willExpand = true;
+        } else {
+          next.delete(rowKey);
         }
         return next;
       });
@@ -413,7 +411,7 @@ export function ContributionsView({
         }
       }
     },
-    [inlineCommits, inlineLoading, selectedAuthor, includeMerges, allBranches]
+    [expandedRows, inlineCommits, inlineLoading, selectedAuthor, includeMerges, allBranches]
   );
 
   const renderRepoRows = (
