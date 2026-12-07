@@ -39,10 +39,11 @@ jobs:
         working-directory: frontend
         run: pnpm install --frozen-lockfile
 
-      - name: Typecheck & build frontend
+      - name: Typecheck, test & build frontend
         working-directory: frontend
         run: |
           pnpm exec tsc --noEmit
+          pnpm test
           pnpm build
 
       - name: Run Go tests
