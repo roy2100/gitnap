@@ -2913,8 +2913,6 @@ td.diff-marker.diff-line-empty {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  max-height: 280px;
-  overflow-y: auto;
 }
 
 .contrib-inline-commit-row {

@@ -219,6 +219,7 @@ export function ContributionsView({
   // Inline expanded commit lists keyed by `${periodKey}:${repoPath}`
   const [expandedRows, setExpandedRows] = useState<Set<string>>(() => new Set());
   const [inlineCommits, setInlineCommits] = useState<Record<string, ActivityCommit[]>>({});
+  const [inlineVisibleCounts, setInlineVisibleCounts] = useState<Record<string, number>>({});
   const [inlineLoading, setInlineLoading] = useState<Record<string, boolean>>({});
   const [inlineErrors, setInlineErrors] = useState<Record<string, string>>({});
   const inlineEpochRef = useRef(0);
@@ -275,6 +276,7 @@ export function ContributionsView({
     inlineEpochRef.current++;
     setExpandedRows(new Set());
     setInlineCommits({});
+    setInlineVisibleCounts({});
     setInlineLoading({});
     setInlineErrors({});
     setLoading(true);
@@ -476,33 +478,57 @@ export function ContributionsView({
                   ) : !commitsList || commitsList.length === 0 ? (
                     <div className="contrib-inline-status">No matching commits found.</div>
                   ) : (
-                    <>
-                      {commitsList.map((c) => (
-                        <button
-                          key={c.hash}
-                          type="button"
-                          className="contrib-inline-commit-row"
-                          onClick={() => onOpenRepoCommit(item.repoPath, c.hash)}
-                          title={`${c.shortHash} — ${c.subject} (Click to inspect in History)`}
-                        >
-                          <span className="contrib-inline-sha">{c.shortHash}</span>
-                          <span className="contrib-inline-subject">{c.subject}</span>
-                          <span className="contrib-inline-date">{c.dateLabel}</span>
-                        </button>
-                      ))}
-                      {item.commits > commitsList.length && (
-                        <div className="contrib-inline-more">
-                          Showing latest {commitsList.length} of {item.commits} commits ·{" "}
-                          <button
-                            type="button"
-                            className="contrib-inline-more-link"
-                            onClick={() => onOpenRepoHistory(item.repoPath)}
-                          >
-                            Open full history
-                          </button>
-                        </div>
-                      )}
-                    </>
+                    (() => {
+                      const visibleLimit = inlineVisibleCounts[rowKey] ?? 15;
+                      const visibleCommits = commitsList.slice(0, visibleLimit);
+                      const remainingLoaded = commitsList.length - visibleCommits.length;
+                      return (
+                        <>
+                          {visibleCommits.map((c) => (
+                            <button
+                              key={c.hash}
+                              type="button"
+                              className="contrib-inline-commit-row"
+                              onClick={() => onOpenRepoCommit(item.repoPath, c.hash)}
+                              title={`${c.shortHash} — ${c.subject} (Click to inspect in History)`}
+                            >
+                              <span className="contrib-inline-sha">{c.shortHash}</span>
+                              <span className="contrib-inline-subject">{c.subject}</span>
+                              <span className="contrib-inline-date">{c.dateLabel}</span>
+                            </button>
+                          ))}
+                          {remainingLoaded > 0 ? (
+                            <div className="contrib-inline-more">
+                              <button
+                                type="button"
+                                className="contrib-inline-more-link"
+                                onClick={() =>
+                                  setInlineVisibleCounts((prev) => ({
+                                    ...prev,
+                                    [rowKey]: (prev[rowKey] ?? 15) + 25,
+                                  }))
+                                }
+                              >
+                                Show more commits ({remainingLoaded} more)
+                              </button>
+                            </div>
+                          ) : (
+                            item.commits > commitsList.length && (
+                              <div className="contrib-inline-more">
+                                Showing latest {commitsList.length} of {item.commits} commits ·{" "}
+                                <button
+                                  type="button"
+                                  className="contrib-inline-more-link"
+                                  onClick={() => onOpenRepoHistory(item.repoPath)}
+                                >
+                                  Open full history
+                                </button>
+                              </div>
+                            )
+                          )}
+                        </>
+                      );
+                    })()
                   )}
                 </div>
               )}
