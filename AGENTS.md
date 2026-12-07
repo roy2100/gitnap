@@ -64,3 +64,9 @@ Ensure `$(go env GOPATH)/bin` is on `PATH` when invoking `wails3`.
 5. **Shiki without WASM**: `frontend/src/lib/highlighter.ts` uses `createHighlighterCore` + `createJavaScriptRegexEngine({ forgiving: true })` and per-language dynamic imports so no `.wasm` assets are needed inside `embed.FS`.
 6. **Stale async UI guards**: Any new async Git/diff fetch in React must use a monotonic sequence ref or cancellation check so fast switching cannot overwrite newer state.
 7. **Git hygiene**: Follow Conventional Commits (`feat:`, `fix:`, `docs:`, etc.). Never commit `bin/` or `frontend/dist/`.
+
+## Design (Stitch MCP)
+
+- **Always use the `stitch_stitch` MCP server** (`call_mcp_tool`) for Stitch UI design work — do not open Stitch in a browser (`ego-browser`).
+- **Project**: `projects/15515872641199541083` (`projectId`: `15515872641199541083`, URL: `https://stitch.google.com/projects/15515872641199541083`).
+- **Design System**: `assets/f040393155b7401390db7a5e3915bd39` (**Nordic Air Git**). Pass this `designSystem` with `deviceType: "DESKTOP"` when generating new screens so they stay consistent with existing screens (`Changes`, `History`, `Contributions`).
