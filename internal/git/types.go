@@ -143,3 +143,61 @@ type DiffResult struct {
 	Hunks      []DiffHunk `json:"hunks"`
 	ImageDiff  *ImageDiff `json:"imageDiff,omitempty"`
 }
+
+// ActivityRepoSpec identifies a local repository to include in contribution aggregation.
+type ActivityRepoSpec struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+}
+
+// ActivityAuthor summarizes a commit author across the scanned repositories.
+type ActivityAuthor struct {
+	Name    string `json:"name"`
+	Email   string `json:"email"`
+	Commits int    `json:"commits"`
+}
+
+// ContributionDay represents one calendar day in the contribution heatmap.
+type ContributionDay struct {
+	Date  string `json:"date"` // YYYY-MM-DD in local time
+	Count int    `json:"count"`
+	Level int    `json:"level"` // 0..4 intensity scale
+}
+
+// ActivityRepoBreakdown reports commit volume for a single repository within a period.
+type ActivityRepoBreakdown struct {
+	RepoPath string `json:"repoPath"`
+	RepoName string `json:"repoName"`
+	Commits  int    `json:"commits"`
+}
+
+// ActivityMonth groups repository commit breakdowns for one calendar month.
+type ActivityMonth struct {
+	MonthKey     string                  `json:"monthKey"` // YYYY-MM
+	Label        string                  `json:"label"`    // e.g. "August 2026"
+	TotalCommits int                     `json:"totalCommits"`
+	RepoCount    int                     `json:"repoCount"`
+	Repos        []ActivityRepoBreakdown `json:"repos"`
+}
+
+// ContributionReport is the aggregated payload for the Contributions / Activity view.
+type ContributionReport struct {
+	StartDate       string                             `json:"startDate"`
+	EndDate         string                             `json:"endDate"`
+	Year            int                                `json:"year"` // 0 = rolling last year
+	AvailableYears  []int                              `json:"availableYears"`
+	Authors         []ActivityAuthor                   `json:"authors"`
+	TotalCommits    int                                `json:"totalCommits"`
+	ActiveDays      int                                `json:"activeDays"`
+	ActiveRepos     int                                `json:"activeRepos"`
+	TopRepoName     string                             `json:"topRepoName"`
+	CurrentStreak   int                                `json:"currentStreak"`
+	LongestStreak   int                                `json:"longestStreak"`
+	BusiestDay      string                             `json:"busiestDay"`
+	BusiestDayCount int                                `json:"busiestDayCount"`
+	Days            []ContributionDay                  `json:"days"`
+	Months          []ActivityMonth                    `json:"months"`
+	DayDetails      map[string][]ActivityRepoBreakdown `json:"dayDetails"`
+	RepoCount       int                                `json:"repoCount"`
+	SkippedRepos    int                                `json:"skippedRepos"`
+}

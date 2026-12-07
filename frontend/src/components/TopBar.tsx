@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowDownUp,
   ArrowUp,
+  BarChart3,
   Check,
   ChevronDown,
   FolderGit2,
@@ -30,6 +31,8 @@ interface TopBarProps {
   syncAction: SyncAction;
   lastRefreshedAt: Date | null;
   sidebarWidth: number;
+  activityOpen: boolean;
+  onToggleActivity: () => void;
   onSelectRepo: (path: string) => void;
   onRemoveRepo: (path: string) => void;
   onOpenAddRepo: () => void;
@@ -99,6 +102,8 @@ export function TopBar({
   syncAction,
   lastRefreshedAt,
   sidebarWidth: _sidebarWidth,
+  activityOpen,
+  onToggleActivity,
   onSelectRepo,
   onRemoveRepo,
   onOpenAddRepo,
@@ -490,9 +495,27 @@ export function TopBar({
         <div className="topbar-item">
           <button
             type="button"
+            className={`topbar-pill topbar-pill-activity${activityOpen ? " active" : ""}`}
+            onClick={onToggleActivity}
+            disabled={repos.length === 0}
+            aria-pressed={activityOpen}
+            title={
+              activityOpen
+                ? "Return to repository workspace"
+                : "View contribution activity across local repositories"
+            }
+          >
+            <BarChart3 size={14} className="topbar-icon" />
+            <span className="topbar-value">Activity</span>
+          </button>
+        </div>
+
+        <div className="topbar-item">
+          <button
+            type="button"
             className="topbar-icon-btn"
             onClick={onRefresh}
-            disabled={!activeRepoPath || isRefreshing}
+            disabled={(!activeRepoPath && !activityOpen) || isRefreshing}
             title={`Refresh repository status and history (${refreshSubtitle})`}
             aria-label="Refresh repository"
           >

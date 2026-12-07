@@ -14,6 +14,7 @@ import type {
 import type { RepoEntry } from "../bindings/gitnap/internal/store/models";
 import { AddRepoModal } from "./components/AddRepoModal";
 import { CommitDetailPane, commitFileKey } from "./components/CommitDetailPane";
+import { ContributionsView } from "./components/ContributionsView";
 import { DeleteBranchModal } from "./components/DeleteBranchModal";
 import { DiffView, type DiffViewMode } from "./components/DiffView";
 import { Sidebar, changeFileKey, type SidebarTab } from "./components/Sidebar";
@@ -74,6 +75,8 @@ export function App() {
   const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [branchToDelete, setBranchToDelete] = useState<BranchInfo | null>(null);
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [activityRefreshToken, setActivityRefreshToken] = useState(0);
 
   const [activeTab, setActiveTab] = useState<SidebarTab>("changes");
 
@@ -718,6 +721,10 @@ export function App() {
   ]);
 
   const handleRefresh = useCallback(async () => {
+    if (activityOpen) {
+      setActivityRefreshToken((n) => n + 1);
+      if (!activeRepoPath) return;
+    }
     if (!activeRepoPath) return;
     const result = await loadRepositoryData(
       activeRepoPath,
@@ -742,6 +749,7 @@ export function App() {
       );
     }
   }, [
+    activityOpen,
     activeRepoPath,
     debouncedCommitFilter,
     activeTab,
@@ -901,6 +909,7 @@ export function App() {
   ]);
 
   const handleSelectRepo = async (repoPath: string) => {
+    setActivityOpen(false);
     if (repoPath === activeRepoPath) return;
     setAppError("");
     try {
@@ -1016,6 +1025,8 @@ export function App() {
         syncAction={syncAction}
         lastRefreshedAt={lastRefreshedAt}
         sidebarWidth={sidebarWidth}
+        activityOpen={activityOpen}
+        onToggleActivity={() => setActivityOpen((prev) => !prev)}
         onSelectRepo={handleSelectRepo}
         onRemoveRepo={handleRemoveRepo}
         onOpenAddRepo={() => setAddModalOpen(true)}
@@ -1040,7 +1051,19 @@ export function App() {
         </div>
       )}
 
-      {!activeRepoPath ? (
+      {activityOpen && repos.length > 0 ? (
+        <ContributionsView
+          repos={repos}
+          refreshToken={activityRefreshToken}
+          onOpenRepoHistory={(repoPath) => {
+            setActiveTab("history");
+            setActivityOpen(false);
+            if (repoPath !== activeRepoPath) {
+              void handleSelectRepo(repoPath);
+            }
+          }}
+        />
+      ) : !activeRepoPath ? (
         <div className="center-state">
           <FolderGit2 size={42} color="var(--text-muted)" />
           <h2 className="center-state-title">No Local Repository Selected</h2>

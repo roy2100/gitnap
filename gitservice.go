@@ -380,3 +380,38 @@ func (s *GitService) GetCommitFileDiff(path, hash, filePath, oldPath string, ign
 		return git.GetCommitFileDiff(path, hash, filePath, oldPath, ignoreWhitespace, forceLoad)
 	})
 }
+
+func (s *GitService) GetContributionActivity(repoPaths []string, year int, author string) (git.ContributionReport, error) {
+	return observeCall("GetContributionActivity", "", func() (git.ContributionReport, error) {
+		cfg, err := s.store.Load()
+		if err != nil {
+			return git.ContributionReport{}, err
+		}
+
+		nameByPath := make(map[string]string, len(cfg.Repos))
+		for _, r := range cfg.Repos {
+			nameByPath[r.Path] = r.Name
+		}
+
+		var specs []git.ActivityRepoSpec
+		if len(repoPaths) == 0 {
+			specs = make([]git.ActivityRepoSpec, 0, len(cfg.Repos))
+			for _, r := range cfg.Repos {
+				specs = append(specs, git.ActivityRepoSpec{
+					Path: r.Path,
+					Name: r.Name,
+				})
+			}
+		} else {
+			specs = make([]git.ActivityRepoSpec, 0, len(repoPaths))
+			for _, p := range repoPaths {
+				specs = append(specs, git.ActivityRepoSpec{
+					Path: p,
+					Name: nameByPath[p],
+				})
+			}
+		}
+
+		return git.GetContributionReport(specs, year, author)
+	})
+}
