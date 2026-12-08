@@ -67,6 +67,6 @@ Ensure `$(go env GOPATH)/bin` is on `PATH` when invoking `wails3`.
 
 ## Design (Stitch MCP)
 
-- **Always use the `stitch_stitch` MCP server** (`call_mcp_tool`) for Stitch UI design work — do not open Stitch in a browser (`ego-browser`).
+- **Always use the `stitch` MCP server** (`call_mcp_tool`) for Stitch UI design work — do not open Stitch in a browser (`ego-browser`).
 - **Project**: `projects/15515872641199541083` (`projectId`: `15515872641199541083`, URL: `https://stitch.google.com/projects/15515872641199541083`).
 - **Design System**: `assets/f040393155b7401390db7a5e3915bd39` (**Nordic Air Git**). Pass this `designSystem` with `deviceType: "DESKTOP"` when generating new screens so they stay consistent with existing screens (`Changes`, `History`, `Contributions`).
