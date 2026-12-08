@@ -435,6 +435,26 @@ export function TopBar({
 
         <div className="topbar-spacer" />
 
+        <div className="topbar-item">
+          <button
+            type="button"
+            className={`topbar-pill topbar-pill-activity${activityOpen ? " active" : ""}`}
+            onClick={onToggleActivity}
+            disabled={repos.length === 0}
+            aria-pressed={activityOpen}
+            title={
+              activityOpen
+                ? "Return to repository workspace"
+                : "View contribution activity across local repositories"
+            }
+          >
+            <BarChart3 size={14} className="topbar-icon" />
+            <span className="topbar-value">Activity</span>
+          </button>
+        </div>
+
+        <div className="topbar-divider" aria-hidden="true" />
+
         {activeRepoPath && hasRemote && (
           <div className="topbar-item">
             <div className="topbar-sync-group">
@@ -492,24 +512,6 @@ export function TopBar({
             </div>
           </div>
         )}
-
-        <div className="topbar-item">
-          <button
-            type="button"
-            className={`topbar-pill topbar-pill-activity${activityOpen ? " active" : ""}`}
-            onClick={onToggleActivity}
-            disabled={repos.length === 0}
-            aria-pressed={activityOpen}
-            title={
-              activityOpen
-                ? "Return to repository workspace"
-                : "View contribution activity across local repositories"
-            }
-          >
-            <BarChart3 size={14} className="topbar-icon" />
-            <span className="topbar-value">Activity</span>
-          </button>
-        </div>
 
         <div className="topbar-item">
           <button

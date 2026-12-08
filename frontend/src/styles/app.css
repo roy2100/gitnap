@@ -294,6 +294,14 @@ textarea:disabled {
   height: 100%;
 }
 
+.topbar-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--border-primary);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
 /* Repo & branch switcher popovers */
 .repo-popover {
   position: absolute;
