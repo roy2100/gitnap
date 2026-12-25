@@ -2,12 +2,9 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"sync"
 	"time"
-
-	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"gitnap/internal/git"
 	"gitnap/internal/store"
@@ -270,31 +267,6 @@ func (s *GitService) SetDiffPreferences(viewMode string, ignoreWhitespace bool) 
 		_, err := s.store.SetDiffPreferences(viewMode, ignoreWhitespace)
 		return err
 	})
-}
-
-func (s *GitService) PickRepositoryFolder() (string, error) {
-	app := application.Get()
-	if app == nil {
-		return "", fmt.Errorf("application is not initialized")
-	}
-
-	dlg := app.Dialog.OpenFile().
-		CanChooseDirectories(true).
-		CanChooseFiles(false).
-		CanCreateDirectories(false).
-		ShowHiddenFiles(false).
-		SetTitle("Select Local Git Repository").
-		SetButtonText("Select")
-
-	if win := app.Window.Current(); win != nil {
-		dlg.AttachToWindow(win)
-	}
-
-	selected, err := dlg.PromptForSingleSelection()
-	if err != nil {
-		return "", err
-	}
-	return selected, nil
 }
 
 func (s *GitService) GetRepoInfo(path string) (git.RepoInfo, error) {

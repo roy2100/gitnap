@@ -5,10 +5,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
-
-	"github.com/wailsapp/wails/v3/pkg/application"
-
-	"gitnap/internal/store"
 )
 
 func TestOpenExternalCommands(t *testing.T) {
@@ -87,61 +83,5 @@ func TestOpenExternalValidation(t *testing.T) {
 
 	if called {
 		t.Fatalf("expected runOpenCommand not to be called for invalid paths")
-	}
-}
-
-func TestBuildApplicationMenu(t *testing.T) {
-	app := application.New(application.Options{Name: "GitNap"})
-	s := store.NewStore(filepath.Join(t.TempDir(), "config.json"))
-	menu, syncEnabled := buildApplicationMenu(app, s)
-
-	repoItem := menu.FindByLabel("Repository")
-	if repoItem == nil {
-		t.Fatal("expected Repository submenu in application menu")
-	}
-	if !repoItem.IsSubmenu() {
-		t.Fatal("expected Repository item to be a submenu")
-	}
-
-	sub := repoItem.GetSubmenu()
-	if sub == nil {
-		t.Fatal("expected non-nil Repository submenu")
-	}
-
-	expected := []struct {
-		label       string
-		accelerator string
-	}{
-		{label: "Open in Terminal", accelerator: "Ctrl+`"},
-		{label: "Show in Finder", accelerator: "Cmd+Shift+F"},
-		{label: "Open in Visual Studio Code", accelerator: "Cmd+Shift+A"},
-		{label: "Open in Remote", accelerator: "Cmd+Shift+O"},
-	}
-
-	for i, want := range expected {
-		item := sub.ItemAt(i)
-		if item == nil {
-			t.Fatalf("missing menu item at index %d (%s)", i, want.label)
-		}
-		if item.Label() != want.label {
-			t.Fatalf("item %d label = %q, want %q", i, item.Label(), want.label)
-		}
-		if item.GetAccelerator() != want.accelerator {
-			t.Fatalf("item %q accelerator = %q, want %q", want.label, item.GetAccelerator(), want.accelerator)
-		}
-	}
-
-	syncEnabled(false)
-	for i, want := range expected {
-		if item := sub.ItemAt(i); item.Enabled() {
-			t.Fatalf("expected %q to be disabled after syncEnabled(false)", want.label)
-		}
-	}
-
-	syncEnabled(true)
-	for i, want := range expected {
-		if item := sub.ItemAt(i); !item.Enabled() {
-			t.Fatalf("expected %q to be enabled after syncEnabled(true)", want.label)
-		}
 	}
 }

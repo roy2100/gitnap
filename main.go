@@ -2,17 +2,17 @@ package main
 
 import (
 	"context"
-	"embed"
+	"errors"
 	"log/slog"
+	"net/http"
 	"os"
+	"os/signal"
 	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
-
-	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/events"
 
 	applog "gitnap/internal/logger"
 	"gitnap/internal/store"
@@ -23,12 +23,9 @@ const (
 	defaultWindowHeight = 780
 	minWindowWidth      = 840
 	minWindowHeight     = 540
-	windowResizeDelay   = 300 * time.Millisecond
+	defaultListenAddr   = "127.0.0.1:17920"
 	memoryLogInterval   = time.Minute
 )
-
-//go:embed all:frontend/dist
-var assets embed.FS
 
 func resolveInitialWindowSize(cfg store.Config) (int, int) {
 	if cfg.WindowWidth <= 0 || cfg.WindowHeight <= 0 {
@@ -142,6 +139,16 @@ func envLogStdout() bool {
 	return false
 }
 
+func listenAddr() string {
+	if v := strings.TrimSpace(os.Getenv("MACWEBSHELL_ADDR")); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(os.Getenv("GITNAP_ADDR")); v != "" {
+		return v
+	}
+	return defaultListenAddr
+}
+
 func main() {
 	appStart := time.Now()
 	logDir := applog.DefaultLogDir()
@@ -152,7 +159,7 @@ func main() {
 	})
 	slog.SetDefault(appLogger)
 
-	slog.Info("app starting",
+	slog.Info("gitnap-core starting",
 		"log_dir", logDir,
 		"os", runtime.GOOS,
 		"arch", runtime.GOARCH,
@@ -166,112 +173,44 @@ func main() {
 
 	cfg, err := repoStore.Load()
 	if err != nil {
-		slog.Warn("load config for window size failed", "err", err)
+		slog.Warn("load config failed", "err", err)
 		cfg = store.Config{}
 	}
-	initialWidth, initialHeight := resolveInitialWindowSize(cfg)
-	sizeTracker := newWindowSizeTracker(cfg.WindowWidth, cfg.WindowHeight, windowResizeDelay, func(w, h int) error {
-		_, err := repoStore.SetWindowSize(w, h)
-		return err
-	})
 
-	lifecycle := &windowLifecycle{}
 	gitService := NewGitService(repoStore)
 	gitService.setAppStart(appStart)
 	gitService.prewarmStartup(cfg)
 
 	stopMemMonitor := applog.StartMemoryMonitor(context.Background(), appLogger, memoryLogInterval)
-	var shutdownOnce sync.Once
-	onShutdown := func(reason string) {
-		shutdownOnce.Do(func() {
-			stopMemMonitor()
-			sizeTracker.Flush()
-			args := append([]any{"reason", reason, "uptime_ms", time.Since(appStart).Milliseconds()}, applog.MemoryAttrs()...)
-			slog.Info("app shutting down", args...)
-		})
+	defer stopMemMonitor()
+
+	addr := listenAddr()
+	token := strings.TrimSpace(os.Getenv("MACWEBSHELL_TOKEN"))
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           newAPIServer(gitService, repoStore, token).Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	app := application.New(application.Options{
-		Name:        "GitNap",
-		Description: "Minimal read-only local Git GUI",
-		Services: []application.Service{
-			application.NewService(gitService),
-		},
-		Assets: application.AssetOptions{
-			Handler: application.AssetFileServerFS(assets),
-		},
-		ShouldQuit: func() bool {
-			lifecycle.beginQuit()
-			return true
-		},
-		OnShutdown: func() {
-			onShutdown("wails_shutdown")
-		},
-		Mac: application.MacOptions{
-			ApplicationShouldTerminateAfterLastWindowClosed: false,
-		},
-	})
-
-	appMenu, syncRepoMenuEnabled := buildApplicationMenu(app, repoStore)
-	syncRepoMenuEnabled(cfg.ActiveRepo != "")
-	gitService.setOnActiveRepoChange(func(activeRepo string) {
-		syncRepoMenuEnabled(activeRepo != "")
-	})
-	app.Menu.Set(appMenu)
-
-	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:     "GitNap",
-		Width:     initialWidth,
-		Height:    initialHeight,
-		MinWidth:  minWindowWidth,
-		MinHeight: minWindowHeight,
-		Mac: application.MacWindow{
-			InvisibleTitleBarHeight: 0,
-			TitleBar:                application.MacTitleBarHiddenInset,
-		},
-		BackgroundColour: application.NewRGB(255, 255, 255),
-		URL:              "/",
-	})
-
-	app.Event.OnApplicationEvent(events.Mac.ApplicationWillTerminate, func(_ *application.ApplicationEvent) {
-		lifecycle.beginQuit()
-		onShutdown("mac_will_terminate")
-	})
-
-	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(_ *application.ApplicationEvent) {
-		if win.IsMinimised() {
-			win.Restore()
-		}
-		win.Show()
-		win.Focus()
-	})
-
-	win.OnWindowEvent(events.Common.WindowDidResize, func(_ *application.WindowEvent) {
-		if win.IsFullscreen() || win.IsMinimised() {
-			return
-		}
-		w, h := win.Size()
-		if w > 0 && h > 0 {
-			sizeTracker.Record(w, h)
-		}
-	})
-
-	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
-		sizeTracker.Flush()
-		if lifecycle.shouldHideOnClose() {
-			win.Hide()
-			e.Cancel()
-		}
-	})
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		sig := <-sigCh
+		slog.Info("gitnap-core shutting down", "signal", sig.String(), "uptime_ms", time.Since(appStart).Milliseconds())
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	}()
 
 	initArgs := append([]any{
+		"addr", addr,
 		"duration_ms", time.Since(appStart).Milliseconds(),
 		"repos_count", len(cfg.Repos),
 		"active_repo", cfg.ActiveRepo,
 	}, applog.MemoryAttrs()...)
-	slog.Info("app initialized", initArgs...)
+	slog.Info("gitnap-core listening", initArgs...)
 
-	if err := app.Run(); err != nil {
-		fatal(appLogger, "app run failed", "err", err)
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		fatal(appLogger, "http server failed", "err", err)
 	}
 }

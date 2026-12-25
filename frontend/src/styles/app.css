@@ -88,27 +88,14 @@ textarea:disabled {
 }
 
 .topbar {
-  position: relative;
-  height: 48px;
-  min-height: 48px;
+  height: 44px;
+  min-height: 44px;
   background: var(--topbar-bg);
   color: var(--topbar-text);
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 14px 0 96px;
-  --wails-draggable: drag;
-}
-
-/* Keep the macOS traffic-light zone non-draggable so clicks/hovers near the
-   window controls never trigger Wails JS window-drag with a stale NSEvent. */
-.topbar-traffic-guard {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 96px;
-  --wails-draggable: no-drag;
+  padding: 0 14px;
 }
 
 .topbar-item {
@@ -116,7 +103,6 @@ textarea:disabled {
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  --wails-draggable: no-drag;
 }
 
 .topbar-pill {
@@ -316,7 +302,6 @@ textarea:disabled {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  --wails-draggable: no-drag;
 }
 
 .branch-popover {
@@ -1809,7 +1794,6 @@ td.diff-marker.diff-line-empty {
   align-items: center;
   justify-content: center;
   z-index: 200;
-  --wails-draggable: no-drag;
 }
 
 .modal-card {

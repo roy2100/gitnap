@@ -255,7 +255,6 @@ export function TopBar({
   return (
     <header className="topbar-shell">
       <div className="topbar">
-        <div className="topbar-traffic-guard" aria-hidden="true" />
         <div className="topbar-item" ref={containerRef}>
           <button
             type="button"
