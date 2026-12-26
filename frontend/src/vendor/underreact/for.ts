@@ -100,9 +100,11 @@ export function For<T>(props: ForProps<T>, ctx: Context): DocumentFragment {
     }
 
     if (initialized && newlyCreated.length > 0) {
-      for (let i = newlyCreated.length - 1; i >= 0; i -= 1) {
-        flushContextMounts(newlyCreated[i]);
-      }
+      untrack(() => {
+        for (let i = newlyCreated.length - 1; i >= 0; i -= 1) {
+          flushContextMounts(newlyCreated[i]);
+        }
+      });
     }
 
     orderedKeys = nextKeys;

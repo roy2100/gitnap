@@ -90,16 +90,18 @@ class ContextImpl implements Context {
       return;
     }
     this.mounted = true;
-    const fns = this.mountCallbacks.splice(0, this.mountCallbacks.length);
-    for (let i = 0; i < fns.length; i += 1) {
-      if (this.disposed) {
-        return;
+    untrack(() => {
+      const fns = this.mountCallbacks.splice(0, this.mountCallbacks.length);
+      for (let i = 0; i < fns.length; i += 1) {
+        if (this.disposed) {
+          return;
+        }
+        runSafely(fns[i], "error in ctx.onMount callback");
       }
-      runSafely(fns[i], "error in ctx.onMount callback");
-    }
-    for (const child of Array.from(this.children)) {
-      child._flushMounts();
-    }
+      for (const child of Array.from(this.children)) {
+        child._flushMounts();
+      }
+    });
   }
 
   derive(): Context {
@@ -125,11 +127,13 @@ class ContextImpl implements Context {
       childrenSnapshot[i].dispose();
     }
 
-    // Run registered defer callbacks in LIFO order, isolating errors.
-    const defersSnapshot = this.defers.splice(0, this.defers.length);
-    for (let i = defersSnapshot.length - 1; i >= 0; i -= 1) {
-      runSafely(defersSnapshot[i], "error in ctx.defer callback");
-    }
+    // Run registered defer callbacks in LIFO order, isolating errors and tracking.
+    untrack(() => {
+      const defersSnapshot = this.defers.splice(0, this.defers.length);
+      for (let i = defersSnapshot.length - 1; i >= 0; i -= 1) {
+        runSafely(defersSnapshot[i], "error in ctx.defer callback");
+      }
+    });
   }
 
   watch<T>(

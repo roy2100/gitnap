@@ -391,8 +391,10 @@ function materializeReactive(
     }
 
     // Dispose old branch BEFORE mounting new branch.
-    disposeBranch();
-    removeNodes(currentNodes);
+    untrack(() => {
+      disposeBranch();
+      removeNodes(currentNodes);
+    });
     currentNodes = [];
 
     if (value == null || typeof value === "boolean") {
@@ -410,7 +412,7 @@ function materializeReactive(
         insertNodesBefore(anchor.parentNode, currentNodes, anchor);
       }
       if (currentBranchCtx !== null) {
-        flushContextMounts(currentBranchCtx);
+        untrack(() => flushContextMounts(currentBranchCtx!));
       }
     }
   });
