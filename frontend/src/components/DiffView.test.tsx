@@ -217,4 +217,44 @@ describe("DiffView", () => {
 
     unmount();
   });
+
+  it("renders strictly one ImageDiffView when switching between two image diffs", () => {
+    const imgDiffA: DiffResult = {
+      ...SAMPLE_DIFF,
+      path: "a.png",
+      oldPath: "a.png",
+      isBinary: true,
+      hunks: [],
+      imageDiff: {
+        old: { dataURL: "data:image/png;base64,AAA", byteSize: 100, mimeType: "image/png" },
+        new: { dataURL: "data:image/png;base64,BBB", byteSize: 200, mimeType: "image/png" },
+        tooLarge: false,
+        maxBytes: 10 * 1024 * 1024,
+      },
+    };
+    const imgDiffB: DiffResult = {
+      ...SAMPLE_DIFF,
+      path: "b.ico",
+      oldPath: "b.ico",
+      isBinary: true,
+      hunks: [],
+      imageDiff: {
+        old: { dataURL: "data:image/x-icon;base64,CCC", byteSize: 300, mimeType: "image/x-icon" },
+        new: { dataURL: "data:image/x-icon;base64,DDD", byteSize: 400, mimeType: "image/x-icon" },
+        tooLarge: false,
+        maxBytes: 10 * 1024 * 1024,
+      },
+    };
+
+    const { diff, unmount } = setupDiffView(imgDiffA);
+    expect(container.querySelectorAll(".image-diff-scroll")).toHaveLength(1);
+    expect(container.querySelector("img")?.getAttribute("draggable")).toBe("false");
+
+    diff.set(imgDiffB);
+    expect(container.querySelectorAll(".image-diff-scroll")).toHaveLength(1);
+    expect(container.textContent).toContain("400 B");
+    expect(container.textContent).not.toContain("200 B");
+
+    unmount();
+  });
 });

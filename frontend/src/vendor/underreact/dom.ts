@@ -57,6 +57,13 @@ const BOOLEAN_ATTRS = new Set([
   "playsinline",
 ]);
 
+const ENUMERATED_BOOL_ATTRS = new Set([
+  "draggable",
+  "spellcheck",
+  "contenteditable",
+  "contentEditable",
+]);
+
 function clearStyleProp(htmlEl: HTMLElement, prop: string): void {
   if (prop.startsWith("--")) {
     htmlEl.style.removeProperty(prop);
@@ -182,6 +189,14 @@ function applyProp(
   }
 
   const attrName = !isSvg && key === "htmlFor" ? "for" : key;
+
+  if (
+    typeof value === "boolean" &&
+    (attrName.startsWith("aria-") || ENUMERATED_BOOL_ATTRS.has(key))
+  ) {
+    el.setAttribute(attrName.toLowerCase(), value ? "true" : "false");
+    return;
+  }
 
   if (value == null || value === false) {
     el.removeAttribute(attrName);
@@ -422,6 +437,11 @@ function materializeReactive(
   ctx.defer(() => {
     disposeEffect();
     disposeBranch();
+    removeNodes(currentNodes);
+    currentNodes = [];
+    if (anchor.parentNode !== null) {
+      anchor.parentNode.removeChild(anchor);
+    }
   });
 
   return [...currentNodes, anchor];

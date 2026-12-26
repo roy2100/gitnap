@@ -116,8 +116,12 @@ export function For<T>(props: ForProps<T>, ctx: Context): DocumentFragment {
     disposeEffect();
     for (const entry of entries.values()) {
       entry.ctx.dispose();
+      removeNodes(entry.nodes);
     }
     entries.clear();
+    if (anchor.parentNode !== null) {
+      anchor.parentNode.removeChild(anchor);
+    }
   });
 
   return fragment;

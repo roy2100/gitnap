@@ -154,11 +154,12 @@ function SwipeCompare(
         }}
         onPointerCancel={() => dragging.set(false)}
       >
-        {/* Base layer: After (right side visible) */}
+        {/* Base layer: After (right side visible from position% to 100%, clipped so transparent PNGs don't bleed through) */}
         <img
           src={props.newBlob.dataURL}
           alt={`${props.filePath} (After)`}
           className="image-overlay-img"
+          style={() => ({ clipPath: `inset(0 0 0 ${position.get()}%)` })}
           draggable={false}
         />
 
