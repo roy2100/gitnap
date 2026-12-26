@@ -3,7 +3,7 @@
   <h1>GitNap</h1>
   <p><strong>A fast, minimal local Git GUI for macOS — without the Electron tax.</strong></p>
   <p>
-    Built with <a href="https://v3.wails.io/">Wails v3</a> (Go + native WebKit) and React + TypeScript.<br />
+    Built with native Swift (<code>WKWebView</code>), Go, and <a href="https://github.com/roy2100/underreact">underreact</a> + TypeScript.<br />
     Inspect local changes, review syntax-highlighted diffs, browse commit history, and track cross-repo activity.
   </p>
 
@@ -12,7 +12,7 @@
       <img src="https://img.shields.io/github/v/release/roy2100/gitnap?style=flat-square&label=Release&color=2f6feb" alt="Latest Release" />
     </a>
     <img src="https://img.shields.io/badge/macOS-Apple%20Silicon%20%26%20Intel-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS Universal" />
-    <img src="https://img.shields.io/badge/Built%20with-Wails%20v3%20%2B%20Go-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Wails v3 and Go" />
+    <img src="https://img.shields.io/badge/Built%20with-Swift%20%2B%20Go%20%2B%20underreact-007d9c?style=flat-square" alt="Swift, Go, and underreact" />
     <a href="LICENSE">
       <img src="https://img.shields.io/github/license/roy2100/gitnap?style=flat-square" alt="MIT License" />
     </a>
@@ -54,7 +54,7 @@ GitNap is designed for developers who want a clean, responsive macOS desktop com
 - **Branch management & Remote sync**: Switch or delete local branches, run `Fetch` / `Pull` / `Push`, and jump straight to the remote repository in your browser (`Open in Remote`).
 
 ### Fast History & Activity
-- **Virtualized `History` view**: Smoothly scroll large commit histories powered by `@tanstack/react-virtual`, with incremental pagination, commit message search, expandable commit body, copyable full SHA, and `+X -Y` file stats.
+- **Virtualized `History` view**: Smoothly scroll large commit histories powered by `@tanstack/virtual-core`, with incremental pagination, commit message search, expandable commit body, copyable full SHA, and `+X -Y` file stats.
 - **Cross-repo `Activity` view**: Yearly contribution heatmap, streak & busiest-day metrics, repository/author filters, and a day-by-day or repo-by-repo commit timeline.
 
 ### Rich Diff Viewer
@@ -83,34 +83,25 @@ xattr -cr /Applications/GitNap.app
 
 ### Prerequisites
 
-- **macOS** (with Xcode Command Line Tools for cgo)
+- **macOS** (with Xcode Command Line Tools / Swift)
 - **Go** `1.26+`
 - **Node.js** + `pnpm`
 - **`git`** CLI
-- **Wails v3 CLI** (`v3.1.0`):
-
-```bash
-go install github.com/wailsapp/wails/v3/cmd/wails3@latest
-```
 
 ### Build & Run
-
-Ensure `$(go env GOPATH)/bin` is on your `PATH`.
 
 ```bash
 # Install frontend dependencies
 cd frontend && pnpm install && cd ..
 
-# Run in development mode (hot-reload Vite + Go rebuild)
-wails3 dev
+# Typecheck, JSX check, unit tests & build frontend
+cd frontend && pnpm run typecheck && pnpm run check:jsx && pnpm test && pnpm build && cd ..
 
-# Typecheck & build frontend + run Go unit tests
-cd frontend && pnpm exec tsc --noEmit && pnpm build && cd ..
+# Run Go unit tests
 go test -count=1 ./...
 
-# Build production binary (bin/GitNap) or macOS .app bundle (bin/GitNap.app)
-wails3 build
-wails3 package
+# Build macOS .app bundle (bin/GitNap.app: Swift shell + Go core + frontend)
+./scripts/build-macos.sh
 
 # Build and install GitNap.app into /Applications (pass --user for ~/Applications)
 ./scripts/install-macos.sh
@@ -122,22 +113,23 @@ wails3 package
 
 ```text
 .
-├── main.go                 # Wails v3 app & macOS inset titlebar window
-├── gitservice.go           # Wails service bindings for frontend RPC
-├── menu.go                 # macOS application menu & shortcuts
+├── main.go                 # Go core entrypoint & window/config lifecycle
+├── server.go               # Local HTTP API server for the frontend
+├── gitservice.go           # Git inspection & workflow handlers
 ├── open_external.go        # Open repository in external apps / remote URL
+├── macos/                  # Native Swift macOS shell (AppKit + WKWebView)
 ├── internal/
 │   ├── git/                # git CLI runner, parsers, branch/commit/sync/activity & tests
 │   ├── logger/             # Structured slog NDJSON rolling logs
 │   └── store/              # Atomic JSON repository list persistence & tests
 ├── frontend/
-│   ├── bindings/           # Auto-generated Wails v3 TypeScript bindings
 │   └── src/
-│       ├── App.tsx         # Main application state & refresh coordination
+│       ├── App.tsx         # Top-level underreact signal state & refresh coordination
 │       ├── components/     # TopBar, Sidebar, DiffView, ImageDiffView, ContributionsView, Modals
-│       ├── lib/            # Shiki highlighter & span merger
+│       ├── lib/            # Shiki highlighter, virtual-core adapter & diff search
+│       ├── vendor/underreact/ # Vendored underreact zero-VDOM runtime
 │       └── styles/         # Design tokens & light theme styles
-├── scripts/                # macOS install & universal release scripts
+├── scripts/                # macOS build, install & universal release scripts
 └── docs/                   # Design plans & README screenshots
 ```
 
