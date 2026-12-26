@@ -1,133 +1,148 @@
-import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { signal, type Context, type ReadonlySignal } from "underreact";
 import { GitService } from "../../bindings/gitnap";
+import { X } from "./Icons";
 
 interface AddRepoModalProps {
-  open: boolean;
+  open: ReadonlySignal<boolean>;
   onClose: () => void;
   onAdded: (repoPath: string) => Promise<void> | void;
 }
 
-export function AddRepoModal({ open, onClose, onAdded }: AddRepoModalProps) {
-  const [path, setPath] = useState("");
-  const [error, setError] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+export function AddRepoModal(props: AddRepoModalProps, ctx: Context) {
+  const path = signal("");
+  const error = signal("");
+  const submitting = signal(false);
+  let inputEl: HTMLInputElement | null = null;
 
-  useEffect(() => {
-    if (!open) {
-      setPath("");
-      setError("");
-      setSubmitting(false);
-      return;
-    }
-    const timer = setTimeout(() => inputRef.current?.focus(), 20);
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
+  ctx.watch(
+    props.open,
+    (isOpen, onCleanup) => {
+      if (!isOpen) {
+        path.set("");
+        error.set("");
+        submitting.set(false);
+        return;
       }
-    };
-    window.addEventListener("keydown", handleKey);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener("keydown", handleKey);
-    };
-  }, [open, onClose]);
-
-  if (!open) return null;
+      const timer = window.setTimeout(() => inputEl?.focus(), 20);
+      const handleKey = (e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+          props.onClose();
+        }
+      };
+      window.addEventListener("keydown", handleKey);
+      onCleanup(() => {
+        window.clearTimeout(timer);
+        window.removeEventListener("keydown", handleKey);
+      });
+    },
+    { immediate: true }
+  );
 
   const handleBrowse = async () => {
-    setError("");
+    error.set("");
     try {
       const selected = await GitService.PickRepositoryFolder();
       if (selected) {
-        setPath(selected);
+        path.set(selected);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      error.set(err instanceof Error ? err.message : String(err));
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: SubmitEvent) => {
     e.preventDefault();
-    const trimmed = path.trim();
+    const trimmed = path.peek().trim();
     if (!trimmed) {
-      setError("Please enter or choose a local repository directory.");
+      error.set("Please enter or choose a local repository directory.");
       return;
     }
-    setSubmitting(true);
-    setError("");
+    submitting.set(true);
+    error.set("");
     try {
-      await onAdded(trimmed);
-      onClose();
+      await props.onAdded(trimmed);
+      props.onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      setSubmitting(false);
+      error.set(err instanceof Error ? err.message : String(err));
+      submitting.set(false);
     }
   };
 
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
-      <div
-        className="modal-card"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="add-repo-title"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="modal-header">
-          <h2 id="add-repo-title" className="modal-title">
-            Add Local Repository
-          </h2>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Close"
-            onClick={onClose}
-          >
-            <X size={15} />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit}>
-          <div className="modal-body">
-            <label htmlFor="repo-path-input" className="modal-label">
-              Local Path
-            </label>
-            <div className="modal-path-row">
-              <input
-                ref={inputRef}
-                id="repo-path-input"
-                type="text"
-                className="text-input"
-                placeholder="repository path"
-                value={path}
-                onChange={(e) => {
-                  setPath(e.target.value);
-                  if (error) setError("");
-                }}
-              />
-              <button type="button" className="btn" onClick={handleBrowse}>
-                Choose...
-              </button>
-            </div>
-            {error && <div className="modal-error">{error}</div>}
-          </div>
-
-          <div className="modal-footer">
-            <button type="button" className="btn" onClick={onClose}>
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={submitting || !path.trim()}
+    <>
+      {() => {
+        if (!props.open.get()) return null;
+        return (
+          <div className="modal-backdrop" onMouseDown={props.onClose}>
+            <div
+              className="modal-card"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="add-repo-title"
+              onMouseDown={(e) => e.stopPropagation()}
             >
-              {submitting ? "Adding..." : "Add Repository"}
-            </button>
+              <div className="modal-header">
+                <h2 id="add-repo-title" className="modal-title">
+                  Add Local Repository
+                </h2>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Close"
+                  onClick={props.onClose}
+                >
+                  <X size={15} />
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmit}>
+                <div className="modal-body">
+                  <label htmlFor="repo-path-input" className="modal-label">
+                    Local Path
+                  </label>
+                  <div className="modal-path-row">
+                    <input
+                      ref={(el) => {
+                        inputEl = el;
+                      }}
+                      id="repo-path-input"
+                      type="text"
+                      className="text-input"
+                      placeholder="repository path"
+                      value={path}
+                      onInput={(e) => {
+                        path.set((e.currentTarget as HTMLInputElement).value);
+                        if (error.peek()) error.set("");
+                      }}
+                    />
+                    <button type="button" className="btn" onClick={handleBrowse}>
+                      Choose...
+                    </button>
+                  </div>
+                  {() =>
+                    error.get() ? (
+                      <div className="modal-error">{error}</div>
+                    ) : null
+                  }
+                </div>
+
+                <div className="modal-footer">
+                  <button type="button" className="btn" onClick={props.onClose}>
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={() => submitting.get() || !path.get().trim()}
+                  >
+                    {() => (submitting.get() ? "Adding..." : "Add Repository")}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </form>
-      </div>
-    </div>
+        );
+      }}
+    </>
   );
 }

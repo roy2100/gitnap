@@ -1,5 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { For, computed, signal, type Context, type ReadonlySignal } from "underreact";
+import type {
+  ChangedFile,
+  CommitSummary,
+} from "../../bindings/gitnap/internal/git/models";
+import { createVirtualizer } from "../lib/virtualizer";
 import {
   ArrowDown,
   ArrowUp,
@@ -7,48 +11,44 @@ import {
   ChevronRight,
   Search,
   X,
-} from "lucide-react";
-import type {
-  ChangedFile,
-  CommitSummary,
-} from "../../bindings/gitnap/internal/git/models";
+} from "./Icons";
 import { StatusBadge, splitPath } from "./StatusBadge";
 
 export type SidebarTab = "changes" | "history";
 
 interface SidebarProps {
-  width: number;
-  activeTab: SidebarTab;
+  width: ReadonlySignal<number>;
+  activeTab: ReadonlySignal<SidebarTab>;
   onTabChange: (tab: SidebarTab) => void;
-  changes: ChangedFile[];
-  changesFilter: string;
+  changes: ReadonlySignal<ChangedFile[]>;
+  changesFilter: ReadonlySignal<string>;
   onChangesFilterChange: (q: string) => void;
-  selectedChangeKey: string;
+  selectedChangeKey: ReadonlySignal<string>;
   onSelectChange: (file: ChangedFile) => void;
-  uncheckedKeys: Set<string>;
+  uncheckedKeys: ReadonlySignal<Set<string>>;
   onToggleFileCheck: (key: string) => void;
   onToggleAllCheck: () => void;
-  commitSummary: string;
+  commitSummary: ReadonlySignal<string>;
   onCommitSummaryChange: (v: string) => void;
-  commitDescription: string;
+  commitDescription: ReadonlySignal<string>;
   onCommitDescriptionChange: (v: string) => void;
   onCommit: () => Promise<void> | void;
-  isCommitting: boolean;
-  currentBranch: string;
-  isDetached: boolean;
-  commits: CommitSummary[];
-  incomingCommits: CommitSummary[];
-  upstreamName: string;
-  aheadCount: number;
-  commitFilter: string;
+  isCommitting: ReadonlySignal<boolean>;
+  currentBranch: ReadonlySignal<string>;
+  isDetached: ReadonlySignal<boolean>;
+  commits: ReadonlySignal<CommitSummary[]>;
+  incomingCommits: ReadonlySignal<CommitSummary[]>;
+  upstreamName: ReadonlySignal<string>;
+  aheadCount: ReadonlySignal<number>;
+  commitFilter: ReadonlySignal<string>;
   onCommitFilterChange: (q: string) => void;
-  selectedCommitHash: string;
+  selectedCommitHash: ReadonlySignal<string>;
   onSelectCommit: (hash: string) => void;
-  hasMoreCommits: boolean;
-  loadingMoreCommits: boolean;
+  hasMoreCommits: ReadonlySignal<boolean>;
+  loadingMoreCommits: ReadonlySignal<boolean>;
   onLoadMoreCommits: () => void;
-  hasCommits: boolean;
-  historyListRef: React.RefObject<HTMLDivElement>;
+  hasCommits: ReadonlySignal<boolean>;
+  onHistoryListEl: (el: HTMLDivElement | null) => void;
   onFocusCommitFiles: () => void;
 }
 
@@ -56,150 +56,160 @@ export function changeFileKey(file: ChangedFile): string {
   return `${file.status}:${file.oldPath ?? ""}:${file.path}`;
 }
 
-export function Sidebar({
-  width,
-  activeTab,
-  onTabChange,
-  changes,
-  changesFilter,
-  onChangesFilterChange,
-  selectedChangeKey,
-  onSelectChange,
-  uncheckedKeys,
-  onToggleFileCheck,
-  onToggleAllCheck,
-  commitSummary,
-  onCommitSummaryChange,
-  commitDescription,
-  onCommitDescriptionChange,
-  onCommit,
-  isCommitting,
-  currentBranch,
-  isDetached,
-  commits,
-  incomingCommits,
-  upstreamName,
-  aheadCount,
-  commitFilter,
-  onCommitFilterChange,
-  selectedCommitHash,
-  onSelectCommit,
-  hasMoreCommits,
-  loadingMoreCommits,
-  onLoadMoreCommits,
-  hasCommits,
-  historyListRef,
-  onFocusCommitFiles,
-}: SidebarProps) {
-  const changesListRef = useRef<HTMLDivElement>(null);
-  const masterCheckboxRef = useRef<HTMLInputElement>(null);
-  const [incomingExpanded, setIncomingExpanded] = useState(true);
+export function Sidebar(props: SidebarProps, ctx: Context) {
+  let changesListEl: HTMLDivElement | null = null;
+  const masterCheckboxEl = signal<HTMLInputElement | null>(null);
+  const historyListEl = signal<HTMLDivElement | null>(null);
+  const incomingExpanded = signal(true);
 
-  const filteredChanges = useMemo(() => {
-    const q = changesFilter.trim().toLowerCase();
-    if (!q) return changes;
-    return changes.filter(
+  ctx.defer(() => {
+    props.onHistoryListEl(null);
+  });
+
+  const filteredChanges = computed(() => {
+    const q = props.changesFilter.get().trim().toLowerCase();
+    const list = props.changes.get();
+    if (!q) return list;
+    return list.filter(
       (f) =>
         f.path.toLowerCase().includes(q) ||
         (f.oldPath && f.oldPath.toLowerCase().includes(q))
     );
-  }, [changes, changesFilter]);
+  });
 
-  const selectedCount = useMemo(() => {
+  const selectedCount = computed(() => {
+    const list = props.changes.get();
+    const unchecked = props.uncheckedKeys.get();
     let count = 0;
-    for (const f of changes) {
-      if (!uncheckedKeys.has(changeFileKey(f))) {
+    for (const f of list) {
+      if (!unchecked.has(changeFileKey(f))) {
         count++;
       }
     }
     return count;
-  }, [changes, uncheckedKeys]);
-
-  const allChecked = changes.length > 0 && selectedCount === changes.length;
-  const someChecked = selectedCount > 0 && selectedCount < changes.length;
-
-  useEffect(() => {
-    if (masterCheckboxRef.current) {
-      masterCheckboxRef.current.indeterminate = someChecked;
-    }
-  }, [someChecked]);
-
-  const canCommit =
-    selectedCount > 0 && commitSummary.trim().length > 0 && !isCommitting;
-
-  const commitButtonLabel =
-    currentBranch && !isDetached && currentBranch !== "HEAD (unborn)"
-      ? `Commit to ${currentBranch}`
-      : "Commit";
-
-  const rowVirtualizer = useVirtualizer({
-    count: commits.length,
-    getScrollElement: () => historyListRef.current,
-    estimateSize: () => 56,
-    overscan: 10,
   });
 
-  useEffect(() => {
-    const target =
-      activeTab === "changes" ? changesListRef.current : historyListRef.current;
-    target?.focus({ preventScroll: true });
-  }, [activeTab, historyListRef]);
+  const allChecked = computed(() => {
+    const len = props.changes.get().length;
+    return len > 0 && selectedCount.get() === len;
+  });
 
-  // Ensure the selected commit is scrolled into view when switching to History
-  // or jumping directly to a commit from the Contributions / Activity view.
-  useEffect(() => {
-    if (activeTab !== "history" || !selectedCommitHash) return;
-    const idx = commits.findIndex((c) => c.hash === selectedCommitHash);
-    if (idx < 0) return;
+  const someChecked = computed(() => {
+    const len = props.changes.get().length;
+    const count = selectedCount.get();
+    return count > 0 && count < len;
+  });
 
-    const raf = requestAnimationFrame(() => {
-      const el = historyListRef.current;
-      if (!el) return;
-      const viewTop = el.scrollTop;
-      const viewBottom = viewTop + el.clientHeight;
-      const item = rowVirtualizer
-        .getVirtualItems()
-        .find((v) => v.index === idx);
-      const isVisible =
-        item !== undefined && item.start >= viewTop && item.end <= viewBottom;
-      if (!isVisible) {
-        rowVirtualizer.scrollToIndex(idx, { align: "center" });
+  ctx.watch(
+    () => ({ el: masterCheckboxEl.get(), indet: someChecked.get() }),
+    ({ el, indet }) => {
+      if (el) {
+        el.indeterminate = indet;
       }
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [activeTab, selectedCommitHash, commits, historyListRef, rowVirtualizer]);
+    },
+    { immediate: true }
+  );
 
-  const virtualItems = rowVirtualizer.getVirtualItems();
+  const canCommit = computed(
+    () =>
+      selectedCount.get() > 0 &&
+      props.commitSummary.get().trim().length > 0 &&
+      !props.isCommitting.get()
+  );
 
-  useEffect(() => {
-    if (activeTab !== "history" || !hasMoreCommits || loadingMoreCommits) {
-      return;
-    }
-    const last = virtualItems[virtualItems.length - 1];
-    if (last && last.index >= commits.length - 8) {
-      onLoadMoreCommits();
-    }
-  }, [
-    activeTab,
-    virtualItems,
-    commits.length,
-    hasMoreCommits,
-    loadingMoreCommits,
-    onLoadMoreCommits,
-  ]);
+  const commitButtonLabel = computed(() => {
+    const branch = props.currentBranch.get();
+    const detached = props.isDetached.get();
+    return branch && !detached && branch !== "HEAD (unborn)"
+      ? `Commit to ${branch}`
+      : "Commit";
+  });
 
-  const handleChangesKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (filteredChanges.length === 0) return;
-    const currentIdx = filteredChanges.findIndex(
-      (f) => changeFileKey(f) === selectedChangeKey
-    );
+  const rowVirtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>(
+    () => ({
+      count: props.commits.get().length,
+      getScrollElement: () => historyListEl.get(),
+      estimateSize: () => 56,
+      overscan: 10,
+    }),
+    ctx
+  );
+
+  // Focus active list when switching tabs
+  ctx.watch(
+    props.activeTab,
+    (tab) => {
+      queueMicrotask(() => {
+        const target =
+          tab === "changes" ? changesListEl : historyListEl.peek();
+        target?.focus({ preventScroll: true });
+      });
+    },
+    { immediate: false }
+  );
+
+  // Scroll selected commit into view when switching to History or jumping from Activity
+  ctx.watch(
+    () => ({
+      tab: props.activeTab.get(),
+      hash: props.selectedCommitHash.get(),
+      commits: props.commits.get(),
+    }),
+    ({ tab, hash, commits }, onCleanup) => {
+      if (tab !== "history" || !hash) return;
+      const idx = commits.findIndex((c) => c.hash === hash);
+      if (idx < 0) return;
+
+      const raf = requestAnimationFrame(() => {
+        const el = historyListEl.peek();
+        if (!el) return;
+        const viewTop = el.scrollTop;
+        const viewBottom = viewTop + el.clientHeight;
+        const item = rowVirtualizer.virtualItems
+          .peek()
+          .find((v) => v.index === idx);
+        const isVisible =
+          item !== undefined &&
+          item.start >= viewTop &&
+          item.end <= viewBottom;
+        if (!isVisible) {
+          rowVirtualizer.scrollToIndex(idx, { align: "center" });
+        }
+      });
+      onCleanup(() => cancelAnimationFrame(raf));
+    },
+    { immediate: true }
+  );
+
+  // Infinite scroll for commits
+  ctx.watch(
+    () => ({
+      tab: props.activeTab.get(),
+      items: rowVirtualizer.virtualItems.get(),
+      len: props.commits.get().length,
+      hasMore: props.hasMoreCommits.get(),
+      loading: props.loadingMoreCommits.get(),
+    }),
+    ({ tab, items, len, hasMore, loading }) => {
+      if (tab !== "history" || !hasMore || loading) return;
+      const last = items[items.length - 1];
+      if (last && last.index >= len - 8) {
+        props.onLoadMoreCommits();
+      }
+    },
+    { immediate: false }
+  );
+
+  const handleChangesKeyDown = (e: KeyboardEvent) => {
+    const list = filteredChanges.peek();
+    if (list.length === 0) return;
+    const selKey = props.selectedChangeKey.peek();
+    const currentIdx = list.findIndex((f) => changeFileKey(f) === selKey);
     let nextIdx: number;
     switch (e.key) {
       case "ArrowDown":
         nextIdx =
-          currentIdx < 0
-            ? 0
-            : Math.min(filteredChanges.length - 1, currentIdx + 1);
+          currentIdx < 0 ? 0 : Math.min(list.length - 1, currentIdx + 1);
         break;
       case "ArrowUp":
         nextIdx = currentIdx < 0 ? 0 : Math.max(0, currentIdx - 1);
@@ -208,33 +218,35 @@ export function Sidebar({
         nextIdx = 0;
         break;
       case "End":
-        nextIdx = filteredChanges.length - 1;
+        nextIdx = list.length - 1;
         break;
       default:
         return;
     }
     e.preventDefault();
     if (nextIdx !== currentIdx) {
-      onSelectChange(filteredChanges[nextIdx]);
+      props.onSelectChange(list[nextIdx]);
     }
-    (
-      changesListRef.current?.children[nextIdx] as HTMLElement | undefined
-    )?.scrollIntoView({ block: "nearest" });
+    (changesListEl?.children[nextIdx] as HTMLElement | undefined)?.scrollIntoView({
+      block: "nearest",
+    });
   };
 
-  const handleHistoryKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (commits.length === 0) return;
+  const handleHistoryKeyDown = (e: KeyboardEvent) => {
+    const list = props.commits.peek();
+    if (list.length === 0) return;
     if (e.key === "ArrowRight") {
       e.preventDefault();
-      onFocusCommitFiles();
+      props.onFocusCommitFiles();
       return;
     }
-    const currentIdx = commits.findIndex((c) => c.hash === selectedCommitHash);
+    const selHash = props.selectedCommitHash.peek();
+    const currentIdx = list.findIndex((c) => c.hash === selHash);
     let nextIdx: number;
     switch (e.key) {
       case "ArrowDown":
         nextIdx =
-          currentIdx < 0 ? 0 : Math.min(commits.length - 1, currentIdx + 1);
+          currentIdx < 0 ? 0 : Math.min(list.length - 1, currentIdx + 1);
         break;
       case "ArrowUp":
         nextIdx = currentIdx < 0 ? 0 : Math.max(0, currentIdx - 1);
@@ -243,366 +255,493 @@ export function Sidebar({
         nextIdx = 0;
         break;
       case "End":
-        nextIdx = commits.length - 1;
+        nextIdx = list.length - 1;
         break;
       default:
         return;
     }
     e.preventDefault();
     if (nextIdx !== currentIdx) {
-      onSelectCommit(commits[nextIdx].hash);
+      props.onSelectCommit(list[nextIdx].hash);
     }
     rowVirtualizer.scrollToIndex(nextIdx, { align: "auto" });
   };
 
-  const handleCommitInputKeyDown = (
-    e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>
-  ) => {
-    if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && canCommit) {
+  const handleCommitInputKeyDown = (e: KeyboardEvent) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && canCommit.peek()) {
       e.preventDefault();
-      onCommit();
+      props.onCommit();
     }
   };
 
   return (
-    <aside className="sidebar" style={{ width }}>
+    <aside
+      className="sidebar"
+      style={() => ({ width: `${props.width.get()}px` })}
+    >
       <div className="sidebar-tabs" role="tablist">
         <button
           type="button"
           role="tab"
-          aria-selected={activeTab === "changes"}
-          className={`sidebar-tab${activeTab === "changes" ? " active" : ""}`}
-          onClick={() => onTabChange("changes")}
+          aria-selected={() => props.activeTab.get() === "changes"}
+          className={() =>
+            `sidebar-tab${props.activeTab.get() === "changes" ? " active" : ""}`
+          }
+          onClick={() => props.onTabChange("changes")}
         >
           <span>Changes</span>
-          {changes.length > 0 && (
-            <span className="tab-badge">{changes.length}</span>
-          )}
+          {() => {
+            const len = props.changes.get().length;
+            return len > 0 ? <span className="tab-badge">{len}</span> : null;
+          }}
         </button>
 
         <button
           type="button"
           role="tab"
-          aria-selected={activeTab === "history"}
-          className={`sidebar-tab${activeTab === "history" ? " active" : ""}`}
-          onClick={() => onTabChange("history")}
+          aria-selected={() => props.activeTab.get() === "history"}
+          className={() =>
+            `sidebar-tab${props.activeTab.get() === "history" ? " active" : ""}`
+          }
+          onClick={() => props.onTabChange("history")}
         >
           <span>History</span>
-          {incomingCommits.length > 0 && (
-            <span
-              className="tab-badge tab-badge-incoming"
-              title={`${incomingCommits.length} incoming commit${incomingCommits.length === 1 ? "" : "s"}`}
-            >
-              ↓{incomingCommits.length}
-            </span>
-          )}
-          {aheadCount > 0 && (
-            <span
-              className="tab-badge tab-badge-ahead"
-              title={`${aheadCount} unpushed commit${aheadCount === 1 ? "" : "s"}`}
-            >
-              ↑{aheadCount}
-            </span>
-          )}
+          {() => {
+            const len = props.incomingCommits.get().length;
+            if (len === 0) return null;
+            return (
+              <span
+                className="tab-badge tab-badge-incoming"
+                title={`${len} incoming commit${len === 1 ? "" : "s"}`}
+              >
+                ↓{len}
+              </span>
+            );
+          }}
+          {() => {
+            const ahead = props.aheadCount.get();
+            if (ahead <= 0) return null;
+            return (
+              <span
+                className="tab-badge tab-badge-ahead"
+                title={`${ahead} unpushed commit${ahead === 1 ? "" : "s"}`}
+              >
+                ↑{ahead}
+              </span>
+            );
+          }}
         </button>
       </div>
 
-      {activeTab === "changes" ? (
-        <>
-          <div className="filter-box">
-            <div className="filter-input-wrap">
-              <Search size={13} className="filter-icon" />
-              <input
-                type="text"
-                className="text-input with-icon"
-                placeholder="Filter changed files..."
-                value={changesFilter}
-                onChange={(e) => onChangesFilterChange(e.target.value)}
-              />
-              {changesFilter && (
-                <button
-                  type="button"
-                  className="filter-clear"
-                  aria-label="Clear filter"
-                  onClick={() => onChangesFilterChange("")}
-                >
-                  <X size={13} />
-                </button>
-              )}
-            </div>
-          </div>
-
-          {changes.length > 0 && (
-            <label className="changes-select-bar">
-              <span className="changes-select-left">
-                <input
-                  ref={masterCheckboxRef}
-                  type="checkbox"
-                  className="file-checkbox"
-                  checked={allChecked}
-                  onChange={onToggleAllCheck}
-                />
-                <span>Select all</span>
-              </span>
-              <span className="changes-select-count">
-                {selectedCount} / {changes.length} files
-              </span>
-            </label>
-          )}
-
-          <div
-            key="changes-list"
-            ref={changesListRef}
-            className="sidebar-list"
-            role="listbox"
-            tabIndex={0}
-            onKeyDown={handleChangesKeyDown}
-          >
-            {filteredChanges.length === 0 ? (
-              <div className="sidebar-empty">
-                {changes.length === 0
-                  ? "No local changes"
-                  : "No files match your filter"}
+      {() => {
+        if (props.activeTab.get() === "changes") {
+          historyListEl.set(null);
+          props.onHistoryListEl(null);
+          return (
+            <>
+              <div className="filter-box">
+                <div className="filter-input-wrap">
+                  <Search size={13} className="filter-icon" />
+                  <input
+                    type="text"
+                    className="text-input with-icon"
+                    placeholder="Filter changed files..."
+                    value={props.changesFilter}
+                    onInput={(e) =>
+                      props.onChangesFilterChange(
+                        (e.currentTarget as HTMLInputElement).value
+                      )
+                    }
+                  />
+                  {() =>
+                    props.changesFilter.get() ? (
+                      <button
+                        type="button"
+                        className="filter-clear"
+                        aria-label="Clear filter"
+                        onClick={() => props.onChangesFilterChange("")}
+                      >
+                        <X size={13} />
+                      </button>
+                    ) : null
+                  }
+                </div>
               </div>
-            ) : (
-              filteredChanges.map((file) => {
-                const key = changeFileKey(file);
-                const selected = key === selectedChangeKey;
-                const checked = !uncheckedKeys.has(key);
-                const { dir, base } = splitPath(file.path);
-                const title =
-                  file.oldPath && file.oldPath !== file.path
-                    ? `${file.oldPath} → ${file.path}`
-                    : file.path;
 
+              {() => {
+                const len = props.changes.get().length;
+                if (len === 0) {
+                  masterCheckboxEl.set(null);
+                  return null;
+                }
                 return (
-                  <div
-                    key={key}
-                    role="option"
-                    aria-selected={selected}
-                    className={`file-row file-row-selectable${selected ? " selected" : ""}`}
-                    title={title}
-                    onClick={() => {
-                      changesListRef.current?.focus({ preventScroll: true });
-                      onSelectChange(file);
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      className="file-checkbox"
-                      checked={checked}
-                      aria-label={`Include ${file.path} in commit`}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={() => onToggleFileCheck(key)}
-                    />
-                    <div className="file-path-stack">
-                      <span className="file-basename">{base}</span>
-                      <span className="file-dir">{dir ? dir.replace(/\/$/, "") : "/"}</span>
-                    </div>
-                    {file.staged && (
-                      <span
-                        className="staged-dot"
-                        title="Includes staged changes"
-                        aria-label="Staged"
+                  <label className="changes-select-bar">
+                    <span className="changes-select-left">
+                      <input
+                        ref={(el) => {
+                          masterCheckboxEl.set(el);
+                        }}
+                        type="checkbox"
+                        className="file-checkbox"
+                        checked={allChecked}
+                        onChange={props.onToggleAllCheck}
                       />
-                    )}
-                    <StatusBadge status={file.status} />
-                  </div>
+                      <span>Select all</span>
+                    </span>
+                    <span className="changes-select-count">
+                      {selectedCount} / {len} files
+                    </span>
+                  </label>
                 );
-              })
-            )}
-          </div>
-
-          <div className="commit-box-wrap">
-            <form
-              className="commit-box"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (canCommit) onCommit();
               }}
-            >
-              <div className="commit-box-header">
-                <span className="commit-box-title">Commit</span>
-                <span className="commit-box-count">
-                  {selectedCount} {selectedCount === 1 ? "file" : "files"}
-                </span>
+
+              <div
+                ref={(el) => {
+                  changesListEl = el;
+                }}
+                className="sidebar-list"
+                role="listbox"
+                tabIndex={0}
+                onKeyDown={handleChangesKeyDown}
+              >
+                {() => {
+                  const list = filteredChanges.get();
+                  if (list.length === 0) {
+                    const emptyMsg =
+                      props.changes.get().length === 0
+                        ? "No local changes"
+                        : "No files match your filter";
+                    return <div className="sidebar-empty">{emptyMsg}</div>;
+                  }
+                  return (
+                    <For each={filteredChanges} key={(f) => changeFileKey(f)}>
+                      {(fileSig) => {
+                        const file = fileSig.peek();
+                        const key = changeFileKey(file);
+                        const { dir, base } = splitPath(file.path);
+                        const title =
+                          file.oldPath && file.oldPath !== file.path
+                            ? `${file.oldPath} → ${file.path}`
+                            : file.path;
+
+                        return (
+                          <div
+                            role="option"
+                            aria-selected={() =>
+                              key === props.selectedChangeKey.get()
+                            }
+                            className={() =>
+                              `file-row file-row-selectable${
+                                key === props.selectedChangeKey.get()
+                                  ? " selected"
+                                  : ""
+                              }`
+                            }
+                            title={title}
+                            onClick={() => {
+                              changesListEl?.focus({ preventScroll: true });
+                              props.onSelectChange(fileSig.peek());
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              className="file-checkbox"
+                              checked={() => !props.uncheckedKeys.get().has(key)}
+                              aria-label={`Include ${file.path} in commit`}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={() => props.onToggleFileCheck(key)}
+                            />
+                            <div className="file-path-stack">
+                              <span className="file-basename">{base}</span>
+                              <span className="file-dir">
+                                {dir ? dir.replace(/\/$/, "") : "/"}
+                              </span>
+                            </div>
+                            {() =>
+                              fileSig.get().staged ? (
+                                <span
+                                  className="staged-dot"
+                                  title="Includes staged changes"
+                                  aria-label="Staged"
+                                />
+                              ) : null
+                            }
+                            <StatusBadge status={() => fileSig.get().status} />
+                          </div>
+                        );
+                      }}
+                    </For>
+                  );
+                }}
               </div>
-              <input
-                type="text"
-                className="text-input commit-summary-input"
-                placeholder="Summary (required)"
-                value={commitSummary}
-                disabled={isCommitting}
-                onChange={(e) => onCommitSummaryChange(e.target.value)}
-                onKeyDown={handleCommitInputKeyDown}
-              />
-              <textarea
-                className="commit-desc-input"
-                rows={3}
-                placeholder="Add an optional extended description..."
-                value={commitDescription}
-                disabled={isCommitting}
-                onChange={(e) => onCommitDescriptionChange(e.target.value)}
-                onKeyDown={handleCommitInputKeyDown}
-              />
-              <button
-                type="submit"
-                className="btn btn-primary commit-submit-btn"
-                disabled={!canCommit}
-                title="Commit selected changes (Cmd+Enter)"
-              >
-                {isCommitting ? "Committing..." : commitButtonLabel}
-              </button>
-            </form>
-          </div>
-        </>
-      ) : (
-        <>
-          <div className="filter-box">
-            <div className="filter-input-wrap">
-              <Search size={13} className="filter-icon" />
-              <input
-                type="text"
-                className="text-input with-icon"
-                placeholder="Filter commits..."
-                value={commitFilter}
-                onChange={(e) => onCommitFilterChange(e.target.value)}
-              />
-              {commitFilter && (
-                <button
-                  type="button"
-                  className="filter-clear"
-                  aria-label="Clear filter"
-                  onClick={() => onCommitFilterChange("")}
+
+              <div className="commit-box-wrap">
+                <form
+                  className="commit-box"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (canCommit.peek()) props.onCommit();
+                  }}
                 >
-                  <X size={13} />
-                </button>
-              )}
+                  <div className="commit-box-header">
+                    <span className="commit-box-title">Commit</span>
+                    <span className="commit-box-count">
+                      {() => {
+                        const n = selectedCount.get();
+                        return `${n} ${n === 1 ? "file" : "files"}`;
+                      }}
+                    </span>
+                  </div>
+                  <input
+                    type="text"
+                    className="text-input commit-summary-input"
+                    placeholder="Summary (required)"
+                    value={props.commitSummary}
+                    disabled={props.isCommitting}
+                    onInput={(e) =>
+                      props.onCommitSummaryChange(
+                        (e.currentTarget as HTMLInputElement).value
+                      )
+                    }
+                    onKeyDown={handleCommitInputKeyDown}
+                  />
+                  <textarea
+                    className="commit-desc-input"
+                    rows={3}
+                    placeholder="Add an optional extended description..."
+                    value={props.commitDescription}
+                    disabled={props.isCommitting}
+                    onInput={(e) =>
+                      props.onCommitDescriptionChange(
+                        (e.currentTarget as HTMLTextAreaElement).value
+                      )
+                    }
+                    onKeyDown={handleCommitInputKeyDown}
+                  />
+                  <button
+                    type="submit"
+                    className="btn btn-primary commit-submit-btn"
+                    disabled={() => !canCommit.get()}
+                    title="Commit selected changes (Cmd+Enter)"
+                  >
+                    {() =>
+                      props.isCommitting.get()
+                        ? "Committing..."
+                        : commitButtonLabel.get()
+                    }
+                  </button>
+                </form>
+              </div>
+            </>
+          );
+        }
+
+        // History tab
+        changesListEl = null;
+        masterCheckboxEl.set(null);
+        return (
+          <>
+            <div className="filter-box">
+              <div className="filter-input-wrap">
+                <Search size={13} className="filter-icon" />
+                <input
+                  type="text"
+                  className="text-input with-icon"
+                  placeholder="Filter commits..."
+                  value={props.commitFilter}
+                  onInput={(e) =>
+                    props.onCommitFilterChange(
+                      (e.currentTarget as HTMLInputElement).value
+                    )
+                  }
+                />
+                {() =>
+                  props.commitFilter.get() ? (
+                    <button
+                      type="button"
+                      className="filter-clear"
+                      aria-label="Clear filter"
+                      onClick={() => props.onCommitFilterChange("")}
+                    >
+                      <X size={13} />
+                    </button>
+                  ) : null
+                }
+              </div>
             </div>
-          </div>
 
-          {incomingCommits.length > 0 && (
-            <div className="incoming-section">
-              <button
-                type="button"
-                className="incoming-header"
-                onClick={() => setIncomingExpanded((prev) => !prev)}
-                aria-expanded={incomingExpanded}
-              >
-                {incomingExpanded ? (
-                  <ChevronDown size={13} />
-                ) : (
-                  <ChevronRight size={13} />
-                )}
-                <ArrowDown size={12} className="incoming-header-icon" />
-                <span className="incoming-header-title">
-                  Incoming{upstreamName ? ` (${upstreamName})` : ""}
-                </span>
-                <span className="tab-badge tab-badge-incoming">
-                  {incomingCommits.length}
-                </span>
-              </button>
+            {() => {
+              const incoming = props.incomingCommits.get();
+              if (incoming.length === 0) return null;
+              const upstream = props.upstreamName.get();
+              return (
+                <div className="incoming-section">
+                  <button
+                    type="button"
+                    className="incoming-header"
+                    onClick={() => incomingExpanded.update((prev) => !prev)}
+                    aria-expanded={incomingExpanded}
+                  >
+                    {() =>
+                      incomingExpanded.get() ? (
+                        <ChevronDown size={13} />
+                      ) : (
+                        <ChevronRight size={13} />
+                      )
+                    }
+                    <ArrowDown size={12} className="incoming-header-icon" />
+                    <span className="incoming-header-title">
+                      Incoming{upstream ? ` (${upstream})` : ""}
+                    </span>
+                    <span className="tab-badge tab-badge-incoming">
+                      {incoming.length}
+                    </span>
+                  </button>
 
-              {incomingExpanded && (
-                <div className="incoming-list" role="listbox" aria-label="Incoming commits">
-                  {incomingCommits.map((commit) => {
-                    const selected = commit.hash === selectedCommitHash;
+                  {() => {
+                    if (!incomingExpanded.get()) return null;
                     return (
                       <div
-                        key={commit.hash}
-                        role="option"
-                        aria-selected={selected}
-                        className={`incoming-row${selected ? " selected" : ""}`}
-                        onClick={() => onSelectCommit(commit.hash)}
+                        className="incoming-list"
+                        role="listbox"
+                        aria-label="Incoming commits"
                       >
-                        <div className="commit-row-top">
-                          <span className="commit-subject" title={commit.subject}>
-                            {commit.subject || "(no commit message)"}
-                          </span>
-                          <ArrowDown
-                            size={12}
-                            className="commit-sync-icon commit-incoming-icon"
-                            aria-label="Incoming from remote"
-                          />
-                        </div>
-                        <div className="commit-meta">
-                          {commit.author} · {commit.relativeDate}
-                        </div>
+                        {incoming.map((commit) => (
+                          <div
+                            role="option"
+                            aria-selected={() =>
+                              commit.hash === props.selectedCommitHash.get()
+                            }
+                            className={() =>
+                              `incoming-row${
+                                commit.hash === props.selectedCommitHash.get()
+                                  ? " selected"
+                                  : ""
+                              }`
+                            }
+                            onClick={() => props.onSelectCommit(commit.hash)}
+                          >
+                            <div className="commit-row-top">
+                              <span
+                                className="commit-subject"
+                                title={commit.subject}
+                              >
+                                {commit.subject || "(no commit message)"}
+                              </span>
+                              <ArrowDown
+                                size={12}
+                                className="commit-sync-icon commit-incoming-icon"
+                                aria-label="Incoming from remote"
+                              />
+                            </div>
+                            <div className="commit-meta">
+                              {commit.author} · {commit.relativeDate}
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     );
-                  })}
+                  }}
                 </div>
-              )}
-            </div>
-          )}
+              );
+            }}
 
-          <div
-            key="history-list"
-            ref={historyListRef}
-            className="sidebar-list"
-            role="listbox"
-            tabIndex={0}
-            onKeyDown={handleHistoryKeyDown}
-          >
-            {commits.length === 0 ? (
-              <div className="sidebar-empty">
-                {!hasCommits
-                  ? "This repository has no commits yet"
-                  : commitFilter
-                    ? "No matching commits"
-                    : "No commits found"}
-              </div>
-            ) : (
-              <div
-                style={{
-                  height: `${rowVirtualizer.getTotalSize()}px`,
-                  width: "100%",
-                  position: "relative",
-                }}
-              >
-                {virtualItems.map((virtualRow) => {
-                  const commit = commits[virtualRow.index];
-                  const selected = commit.hash === selectedCommitHash;
-                  return (
-                    <div
-                      key={commit.hash}
-                      role="option"
-                      aria-selected={selected}
-                      className={`commit-row${selected ? " selected" : ""}`}
-                      style={{
-                        height: `${virtualRow.size}px`,
-                        transform: `translateY(${virtualRow.start}px)`,
-                      }}
-                      onClick={() => {
-                        historyListRef.current?.focus({ preventScroll: true });
-                        onSelectCommit(commit.hash);
+            <div
+              ref={(el) => {
+                historyListEl.set(el);
+                props.onHistoryListEl(el);
+              }}
+              className="sidebar-list"
+              role="listbox"
+              tabIndex={0}
+              onKeyDown={handleHistoryKeyDown}
+            >
+              {() => {
+                const commits = props.commits.get();
+                if (commits.length === 0) {
+                  const emptyMsg = !props.hasCommits.get()
+                    ? "This repository has no commits yet"
+                    : props.commitFilter.get()
+                      ? "No matching commits"
+                      : "No commits found";
+                  return <div className="sidebar-empty">{emptyMsg}</div>;
+                }
+                return (
+                  <div
+                    style={() => ({
+                      height: `${rowVirtualizer.totalSize.get()}px`,
+                      width: "100%",
+                      position: "relative",
+                    })}
+                  >
+                    <For
+                      each={rowVirtualizer.virtualItems}
+                      key={(v) => {
+                        const c = props.commits.peek()[v.index];
+                        return c ? c.hash : v.index;
                       }}
                     >
-                      <div className="commit-row-top">
-                        <span className="commit-subject" title={commit.subject}>
-                          {commit.subject || "(no commit message)"}
-                        </span>
-                        {commit.unpushed && (
-                          <span
-                            className="commit-sync-icon commit-unpushed-icon"
-                            title="Not pushed to remote"
-                            aria-label="Unpushed"
+                      {(vItem) => {
+                        const commit = props.commits.peek()[vItem.peek().index];
+                        if (!commit) return null;
+                        return (
+                          <div
+                            role="option"
+                            aria-selected={() =>
+                              commit.hash === props.selectedCommitHash.get()
+                            }
+                            className={() =>
+                              `commit-row${
+                                commit.hash === props.selectedCommitHash.get()
+                                  ? " selected"
+                                  : ""
+                              }`
+                            }
+                            style={() => {
+                              const vr = vItem.get();
+                              return {
+                                height: `${vr.size}px`,
+                                transform: `translateY(${vr.start}px)`,
+                              };
+                            }}
+                            onClick={() => {
+                              historyListEl
+                                .peek()
+                                ?.focus({ preventScroll: true });
+                              props.onSelectCommit(commit.hash);
+                            }}
                           >
-                            <ArrowUp size={12} />
-                          </span>
-                        )}
-                      </div>
-                      <div className="commit-meta">
-                        {commit.author} · {commit.relativeDate}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </>
-      )}
+                            <div className="commit-row-top">
+                              <span
+                                className="commit-subject"
+                                title={commit.subject}
+                              >
+                                {commit.subject || "(no commit message)"}
+                              </span>
+                              {commit.unpushed && (
+                                <span
+                                  className="commit-sync-icon commit-unpushed-icon"
+                                  title="Not pushed to remote"
+                                  aria-label="Unpushed"
+                                >
+                                  <ArrowUp size={12} />
+                                </span>
+                              )}
+                            </div>
+                            <div className="commit-meta">
+                              {commit.author} · {commit.relativeDate}
+                            </div>
+                          </div>
+                        );
+                      }}
+                    </For>
+                  </div>
+                );
+              }}
+            </div>
+          </>
+        );
+      }}
     </aside>
   );
 }

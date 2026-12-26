@@ -13,6 +13,12 @@
     "isolatedModules": true,
     "noEmit": true,
     "jsx": "react-jsx",
+    "jsxImportSource": "underreact",
+    "paths": {
+      "underreact": ["./src/vendor/underreact/index.ts"],
+      "underreact/jsx-runtime": ["./src/vendor/underreact/jsx-runtime.ts"],
+      "underreact/jsx-dev-runtime": ["./src/vendor/underreact/jsx-dev-runtime.ts"]
+    },
 
     /* Linting */
     "strict": true,
@@ -21,5 +27,5 @@
     "noImplicitAny": false,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "bindings"],
+  "include": ["src", "bindings"]
 }

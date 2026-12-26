@@ -1,21 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
-import {
-  ChevronDown,
-  ChevronUp,
-  FileCode2,
-  FileWarning,
-  Image as ImageIcon,
-  Search,
-  Settings,
-  X,
-} from "lucide-react";
+import { For, computed, signal, type Context, type ReadonlySignal } from "underreact";
 import type {
   DiffHunk,
   DiffLine,
   DiffResult,
 } from "../../bindings/gitnap/internal/git/models";
-import { ImageDiffView, type ImageDiffMode } from "./ImageDiffView";
 import {
   buildSearchRegex,
   findLineMatches,
@@ -29,12 +17,22 @@ import {
   type HighlightedHunk,
   type RenderedSpan,
 } from "../lib/highlighter";
+import { createVirtualizer } from "../lib/virtualizer";
+import {
+  ChevronDown,
+  ChevronUp,
+  FileCode2,
+  FileWarning,
+  Image as ImageIcon,
+  Search,
+  Settings,
+  X,
+} from "./Icons";
+import { ImageDiffView, type ImageDiffMode } from "./ImageDiffView";
 import { splitPath } from "./StatusBadge";
 
 export type DiffViewMode = "unified" | "split";
 
-// Flattened virtualizable rows. Matches are looked up at render time from
-// searchResult so typing in the search box never rebuilds row identity.
 type UnifiedVRow =
   | { kind: "hunk-header"; hunkIndex: number }
   | { kind: "line"; hunkIndex: number; lineIndex: number };
@@ -44,17 +42,17 @@ type SplitVRow =
   | { kind: "split"; hunkIndex: number; rowIndex: number };
 
 interface DiffViewProps {
-  diff: DiffResult | null;
-  loading: boolean;
-  error: string;
-  viewMode: DiffViewMode;
-  ignoreWhitespace: boolean;
+  diff: ReadonlySignal<DiffResult | null>;
+  loading: ReadonlySignal<boolean>;
+  error: ReadonlySignal<string>;
+  viewMode: ReadonlySignal<DiffViewMode>;
+  ignoreWhitespace: ReadonlySignal<boolean>;
   onChangeViewMode: (mode: DiffViewMode) => void;
   onToggleIgnoreWhitespace: () => void;
   onForceLoad: () => void;
-  scrollResetKey?: string;
-  emptyTitle?: string;
-  emptyDescription?: string;
+  scrollResetKey?: ReadonlySignal<string>;
+  emptyTitle?: ReadonlySignal<string> | string;
+  emptyDescription?: ReadonlySignal<string> | string;
 }
 
 interface SplitRow {
@@ -63,7 +61,10 @@ interface SplitRow {
   right?: { line: DiffLine; spans: RenderedSpan[] };
 }
 
-function buildSplitRows(hunk: DiffHunk, highlighted?: HighlightedHunk): SplitRow[] {
+function buildSplitRows(
+  hunk: DiffHunk,
+  highlighted?: HighlightedHunk
+): SplitRow[] {
   const lines = hunk.lines ?? [];
   const rows: SplitRow[] = [];
   let i = 0;
@@ -122,27 +123,26 @@ function renderSpans(
   activeMatchIndex?: number,
   attachAnchor = true
 ) {
-  if (
-    spans.length === 0 ||
-    (spans.length === 1 && spans[0].text === "")
-  ) {
+  if (spans.length === 0 || (spans.length === 1 && spans[0].text === "")) {
     return "\u200b";
   }
 
   const finalSpans: SearchSpan[] = splitSpansByMatches(spans, matches);
 
-  return finalSpans.map((span, idx) => {
-    const style: React.CSSProperties = {};
+  return finalSpans.map((span) => {
+    const style: Record<string, string> = {};
     if (span.color) {
       style.color = span.color;
     }
     if (span.fontStyle) {
       if (span.fontStyle & 1) style.fontStyle = "italic";
-      if (span.fontStyle & 2) style.fontWeight = 600;
+      if (span.fontStyle & 2) style.fontWeight = "600";
     }
     const classes: string[] = [];
     if (span.changed) {
-      classes.push(lineType === "add" ? "inline-changed-add" : "inline-changed-del");
+      classes.push(
+        lineType === "add" ? "inline-changed-add" : "inline-changed-del"
+      );
     }
     if (span.matchIndex !== undefined) {
       classes.push("diff-search-match");
@@ -153,9 +153,8 @@ function renderSpans(
 
     return (
       <span
-        key={idx}
         className={classes.length > 0 ? classes.join(" ") : undefined}
-        style={style}
+        style={Object.keys(style).length > 0 ? style : undefined}
         data-diff-match={
           attachAnchor && span.isMatchStart && span.matchIndex !== undefined
             ? span.matchIndex
@@ -182,233 +181,282 @@ function isHighlightableDiff(d: DiffResult | null): d is DiffResult {
   );
 }
 
-export function DiffView({
-  diff,
-  loading,
-  error,
-  viewMode,
-  ignoreWhitespace,
-  onChangeViewMode,
-  onToggleIgnoreWhitespace,
-  onForceLoad,
-  scrollResetKey,
-  emptyTitle = "No file selected",
-  emptyDescription = "Select a changed file to inspect its diff.",
-}: DiffViewProps) {
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
-  const settingsRef = useRef<HTMLDivElement>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const diffScrollRef = useRef<HTMLDivElement>(null);
-  const effectiveScrollKey =
-    scrollResetKey ?? `${diff?.oldPath ?? ""}:${diff?.path ?? ""}`;
-  const [rendered, setRendered] = useState<RenderedDiff>(() => ({
-    diff,
-    scrollKey: effectiveScrollKey,
-    highlighted: isHighlightableDiff(diff) ? getCachedHighlight(diff.hunks) : null,
-  }));
-  const renderedDiffRef = useRef<DiffResult | null>(rendered.diff);
-  renderedDiffRef.current = rendered.diff;
+export function DiffView(props: DiffViewProps, ctx: Context) {
+  const settingsOpen = signal(false);
+  const searchOpen = signal(false);
+  const searchQuery = signal("");
+  const activeMatchIndex = signal(0);
+  const imageDiffMode = signal<ImageDiffMode>("two-up");
+  const svgCodeMode = signal(false);
 
-  const propCachedHighlight = isHighlightableDiff(diff)
-    ? getCachedHighlight(diff.hunks)
-    : null;
-  const canSwapImmediately =
-    Boolean(error) ||
-    !isHighlightableDiff(diff) ||
-    propCachedHighlight !== null ||
-    rendered.diff === null;
+  let settingsEl: HTMLDivElement | null = null;
+  let searchInputEl: HTMLInputElement | null = null;
+  const diffScrollEl = signal<HTMLDivElement | null>(null);
 
-  let displayDiff: DiffResult | null;
-  let displayScrollKey: string;
-  let displayHighlighted: (HighlightedHunk | undefined)[] | null;
+  const effectiveScrollKey = computed(() => {
+    if (props.scrollResetKey) return props.scrollResetKey.get();
+    const d = props.diff.get();
+    return `${d?.oldPath ?? ""}:${d?.path ?? ""}`;
+  });
 
-  if (rendered.diff === diff) {
-    displayDiff = rendered.diff;
-    displayScrollKey = effectiveScrollKey;
-    displayHighlighted = rendered.highlighted ?? propCachedHighlight;
-  } else if (canSwapImmediately) {
-    displayDiff = diff;
-    displayScrollKey = effectiveScrollKey;
-    displayHighlighted = propCachedHighlight;
-  } else {
+  const initialDiff = props.diff.peek();
+  const rendered = signal<RenderedDiff>({
+    diff: initialDiff,
+    scrollKey: effectiveScrollKey.peek(),
+    highlighted: isHighlightableDiff(initialDiff)
+      ? getCachedHighlight(initialDiff.hunks)
+      : null,
+  });
+
+  const displayState = computed(() => {
+    const diff = props.diff.get();
+    const error = props.error.get();
+    const scrollKey = effectiveScrollKey.get();
+    const cur = rendered.get();
+    const propCachedHighlight = isHighlightableDiff(diff)
+      ? getCachedHighlight(diff.hunks)
+      : null;
+    const canSwapImmediately =
+      Boolean(error) ||
+      !isHighlightableDiff(diff) ||
+      propCachedHighlight !== null ||
+      cur.diff === null;
+
+    if (cur.diff === diff) {
+      return {
+        diff: cur.diff,
+        scrollKey,
+        highlighted: cur.highlighted ?? propCachedHighlight,
+      };
+    }
+    if (canSwapImmediately) {
+      return {
+        diff,
+        scrollKey,
+        highlighted: propCachedHighlight,
+      };
+    }
     // Brief hold window while the worker highlights the new file's first viewport,
     // so both diff content and syntax colors swap atomically without a plain-text flash.
-    displayDiff = rendered.diff;
-    displayScrollKey = rendered.scrollKey;
-    displayHighlighted = rendered.highlighted;
-  }
+    return {
+      diff: cur.diff,
+      scrollKey: cur.scrollKey,
+      highlighted: cur.highlighted,
+    };
+  });
 
-  const lastScrollKeyRef = useRef(displayScrollKey);
-  const prevDiffRef = useRef(displayDiff);
-  const pendingScrollResetRef = useRef(false);
+  const displayDiff = computed(() => displayState.get().diff);
+  const displayScrollKey = computed(() => displayState.get().scrollKey);
+  const displayHighlighted = computed(() => displayState.get().highlighted);
 
-  const [imageDiffMode, setImageDiffMode] = useState<ImageDiffMode>("two-up");
-  const [svgCodeMode, setSvgCodeMode] = useState(false);
-
-  const hasImagePreview = Boolean(!error && displayDiff?.imageDiff);
-  const isTextImage = Boolean(hasImagePreview && displayDiff && !displayDiff.isBinary);
-  const showingImagePreview = Boolean(
-    hasImagePreview && (displayDiff?.isBinary || !svgCodeMode)
+  const hasImagePreview = computed(() =>
+    Boolean(!props.error.get() && displayDiff.get()?.imageDiff)
   );
-  const canCompareImageModes = Boolean(
-    showingImagePreview &&
-      displayDiff?.imageDiff &&
-      !displayDiff.imageDiff.tooLarge &&
-      displayDiff.imageDiff.old &&
-      displayDiff.imageDiff.new
+  const isTextImage = computed(() => {
+    const d = displayDiff.get();
+    return Boolean(hasImagePreview.get() && d && !d.isBinary);
+  });
+  const showingImagePreview = computed(() => {
+    const d = displayDiff.get();
+    return Boolean(hasImagePreview.get() && (d?.isBinary || !svgCodeMode.get()));
+  });
+  const canCompareImageModes = computed(() => {
+    const d = displayDiff.get();
+    return Boolean(
+      showingImagePreview.get() &&
+        d?.imageDiff &&
+        !d.imageDiff.tooLarge &&
+        d.imageDiff.old &&
+        d.imageDiff.new
+    );
+  });
+  const hasSearchableDiff = computed(() => {
+    const d = displayDiff.get();
+    return Boolean(
+      !props.error.get() &&
+        d &&
+        !showingImagePreview.get() &&
+        !d.isBinary &&
+        !d.isTooLarge &&
+        d.hunks &&
+        d.hunks.length > 0
+    );
+  });
+
+  // Close settings popover on outside click / Escape
+  ctx.watch(
+    settingsOpen,
+    (isOpen, onCleanup) => {
+      if (!isOpen) return;
+      const handleMouseDown = (e: MouseEvent) => {
+        if (settingsEl && !settingsEl.contains(e.target as Node)) {
+          settingsOpen.set(false);
+        }
+      };
+      const handleKey = (e: KeyboardEvent) => {
+        if (e.key === "Escape") settingsOpen.set(false);
+      };
+      document.addEventListener("mousedown", handleMouseDown);
+      document.addEventListener("keydown", handleKey);
+      onCleanup(() => {
+        document.removeEventListener("mousedown", handleMouseDown);
+        document.removeEventListener("keydown", handleKey);
+      });
+    },
+    { immediate: false }
   );
 
-  const hasSearchableDiff = Boolean(
-    !error &&
-      displayDiff &&
-      !showingImagePreview &&
-      !displayDiff.isBinary &&
-      !displayDiff.isTooLarge &&
-      displayDiff.hunks &&
-      displayDiff.hunks.length > 0
-  );
-
-  useEffect(() => {
-    if (!settingsOpen) return;
-    const handleMouseDown = (e: MouseEvent) => {
-      if (settingsRef.current && !settingsRef.current.contains(e.target as Node)) {
-        setSettingsOpen(false);
+  // Subscribe to async Shiki syntax highlighting with 32ms hold window
+  ctx.watch(
+    () => ({
+      diff: props.diff.get(),
+      scrollKey: effectiveScrollKey.get(),
+      error: props.error.get(),
+    }),
+    ({ diff, scrollKey, error }, onCleanup) => {
+      if (error || !isHighlightableDiff(diff)) {
+        rendered.set({ diff, scrollKey, highlighted: null });
+        return;
       }
-    };
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setSettingsOpen(false);
-    };
-    document.addEventListener("mousedown", handleMouseDown);
-    document.addEventListener("keydown", handleKey);
-    return () => {
-      document.removeEventListener("mousedown", handleMouseDown);
-      document.removeEventListener("keydown", handleKey);
-    };
-  }, [settingsOpen]);
 
-  useEffect(() => {
-    if (error || !isHighlightableDiff(diff)) {
-      setRendered({ diff, scrollKey: effectiveScrollKey, highlighted: null });
-      return;
-    }
+      const cached = getCachedHighlight(diff.hunks);
+      if (cached) {
+        rendered.set({ diff, scrollKey, highlighted: cached });
+        return;
+      }
 
-    const cached = getCachedHighlight(diff.hunks);
-    if (cached) {
-      setRendered({ diff, scrollKey: effectiveScrollKey, highlighted: cached });
-      return;
-    }
+      const prevDiff = rendered.peek().diff;
+      const shouldHold = prevDiff !== null && prevDiff !== diff;
 
-    const shouldHold =
-      renderedDiffRef.current !== null && renderedDiffRef.current !== diff;
+      if (!shouldHold) {
+        rendered.set({ diff, scrollKey, highlighted: null });
+      }
 
-    if (!shouldHold) {
-      setRendered({ diff, scrollKey: effectiveScrollKey, highlighted: null });
-    }
+      let firstBatchArrived = false;
+      let holdTimer: ReturnType<typeof setTimeout> | null = null;
+      let disposed = false;
 
-    let firstBatchArrived = false;
-    let holdTimer: ReturnType<typeof setTimeout> | null = null;
-    let disposed = false;
-
-    const cancel = subscribeHighlightDiffHunks(
-      diff.hunks!,
-      diff.path,
-      (hl) => {
+      const cancel = subscribeHighlightDiffHunks(diff.hunks!, diff.path, (hl) => {
         if (disposed) return;
         firstBatchArrived = true;
         if (holdTimer !== null) {
           clearTimeout(holdTimer);
           holdTimer = null;
         }
-        setRendered({ diff, scrollKey: effectiveScrollKey, highlighted: hl });
-      }
-    );
+        rendered.set({ diff, scrollKey, highlighted: hl });
+      });
 
-    if (shouldHold && !firstBatchArrived) {
-      holdTimer = setTimeout(() => {
-        holdTimer = null;
-        if (!disposed && !firstBatchArrived) {
-          setRendered({ diff, scrollKey: effectiveScrollKey, highlighted: null });
+      if (shouldHold && !firstBatchArrived) {
+        holdTimer = setTimeout(() => {
+          holdTimer = null;
+          if (!disposed && !firstBatchArrived) {
+            rendered.set({ diff, scrollKey, highlighted: null });
+          }
+        }, HIGHLIGHT_HOLD_MS);
+      }
+
+      onCleanup(() => {
+        disposed = true;
+        if (holdTimer !== null) {
+          clearTimeout(holdTimer);
         }
-      }, HIGHLIGHT_HOLD_MS);
-    }
+        cancel();
+      });
+    },
+    { immediate: true }
+  );
 
-    return () => {
-      disposed = true;
-      if (holdTimer !== null) {
-        clearTimeout(holdTimer);
-      }
-      cancel();
-    };
-  }, [diff, effectiveScrollKey, error]);
-
-  const splitHunks = useMemo(() => {
-    if (viewMode !== "split" || !displayDiff?.hunks) return [];
-    return displayDiff.hunks.map((hunk, idx) => ({
+  const splitHunks = computed(() => {
+    const mode = props.viewMode.get();
+    const d = displayDiff.get();
+    const hl = displayHighlighted.get();
+    if (mode !== "split" || !d?.hunks) return [];
+    return d.hunks.map((hunk, idx) => ({
       hunk,
-      rows: buildSplitRows(hunk, displayHighlighted?.[idx]),
+      rows: buildSplitRows(hunk, hl?.[idx]),
     }));
-  }, [viewMode, displayDiff, displayHighlighted]);
+  });
 
-  const unifiedRows = useMemo<UnifiedVRow[]>(() => {
-    if (viewMode !== "unified" || !displayDiff?.hunks) return [];
-    const hunks = displayDiff.hunks;
+  const unifiedRows = computed<UnifiedVRow[]>(() => {
+    const mode = props.viewMode.get();
+    const d = displayDiff.get();
+    if (mode !== "unified" || !d?.hunks) return [];
+    const hunks = d.hunks;
     const rows: UnifiedVRow[] = [];
-    hunks.forEach((_hunk, hunkIndex) => {
+    for (let hunkIndex = 0; hunkIndex < hunks.length; hunkIndex++) {
       rows.push({ kind: "hunk-header", hunkIndex });
       const lines = hunks[hunkIndex].lines ?? [];
       for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
         rows.push({ kind: "line", hunkIndex, lineIndex });
       }
-    });
+    }
     return rows;
-  }, [viewMode, displayDiff]);
+  });
 
-  const splitRows = useMemo<SplitVRow[]>(() => {
-    if (viewMode !== "split") return [];
+  const splitRows = computed<SplitVRow[]>(() => {
+    const mode = props.viewMode.get();
+    if (mode !== "split") return [];
+    const sh = splitHunks.get();
     const rows: SplitVRow[] = [];
-    splitHunks.forEach(({ rows: hunkRows }, hunkIndex) => {
+    for (let hunkIndex = 0; hunkIndex < sh.length; hunkIndex++) {
       rows.push({ kind: "hunk-header", hunkIndex });
+      const hunkRows = sh[hunkIndex].rows;
       for (let rowIndex = 0; rowIndex < hunkRows.length; rowIndex++) {
         rows.push({ kind: "split", hunkIndex, rowIndex });
       }
-    });
+    }
     return rows;
-  }, [viewMode, splitHunks]);
-
-  const activeRows: (UnifiedVRow | SplitVRow)[] =
-    viewMode === "unified" ? unifiedRows : splitRows;
-
-  const diffVirtualizer = useVirtualizer({
-    count: activeRows.length,
-    getScrollElement: () => diffScrollRef.current,
-    // Per-file measurement keys: switching files must not reuse wrapped
-    // heights measured for a different file at the same index.
-    getItemKey: (index) => `${displayScrollKey}|${viewMode}|${index}`,
-    estimateSize: (index) =>
-      activeRows[index]?.kind === "hunk-header" ? 28 : 22,
-    overscan: 25,
   });
 
-  useEffect(() => {
-    const el = diffScrollRef.current;
-    if (!el) return;
-    let lastWidth = el.clientWidth;
-    const ro = new ResizeObserver(() => {
-      const nextWidth = el.clientWidth;
-      if (nextWidth !== lastWidth) {
-        lastWidth = nextWidth;
-        diffVirtualizer.measure();
-      }
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [diffVirtualizer, viewMode, hasSearchableDiff]);
+  const activeRows = computed<(UnifiedVRow | SplitVRow)[]>(() =>
+    props.viewMode.get() === "unified" ? unifiedRows.get() : splitRows.get()
+  );
 
-  const searchResult = useMemo(() => {
-    if (!searchOpen || !hasSearchableDiff || !displayDiff?.hunks) {
+  const diffVirtualizer = createVirtualizer<HTMLDivElement, HTMLTableRowElement>(
+    () => {
+      const rows = activeRows.get();
+      const scrollKey = displayScrollKey.get();
+      const mode = props.viewMode.get();
+      return {
+        count: rows.length,
+        getScrollElement: () => diffScrollEl.get(),
+        getItemKey: (index) => `${scrollKey}|${mode}|${index}`,
+        estimateSize: (index) =>
+          rows[index]?.kind === "hunk-header" ? 28 : 22,
+        overscan: 25,
+      };
+    },
+    ctx
+  );
+
+  // Re-measure wrapped lines when scroll container width changes
+  ctx.watch(
+    diffScrollEl,
+    (el, onCleanup) => {
+      if (!el || typeof ResizeObserver === "undefined") return;
+      let lastWidth = el.clientWidth;
+      const ro = new ResizeObserver(() => {
+        const nextWidth = el.clientWidth;
+        if (nextWidth !== lastWidth) {
+          lastWidth = nextWidth;
+          diffVirtualizer.measure();
+        }
+      });
+      ro.observe(el);
+      onCleanup(() => ro.disconnect());
+    },
+    { immediate: true }
+  );
+
+  const searchResult = computed(() => {
+    const isOpen = searchOpen.get();
+    const searchable = hasSearchableDiff.get();
+    const d = displayDiff.get();
+    const q = searchQuery.get();
+    const mode = props.viewMode.get();
+    const sh = splitHunks.get();
+
+    if (!isOpen || !searchable || !d?.hunks) {
       return {
         total: 0,
         unified: null as LineMatch[][][] | null,
@@ -416,7 +464,7 @@ export function DiffView({
       };
     }
 
-    const regex = buildSearchRegex(searchQuery);
+    const regex = buildSearchRegex(q);
     if (!regex) {
       return {
         total: 0,
@@ -427,8 +475,8 @@ export function DiffView({
 
     let total = 0;
 
-    if (viewMode === "unified") {
-      const unified = displayDiff.hunks.map((hunk) =>
+    if (mode === "unified") {
+      const unified = d.hunks.map((hunk) =>
         (hunk.lines ?? []).map((line) => {
           const m = findLineMatches(line.content, regex, total);
           total += m.length;
@@ -438,7 +486,7 @@ export function DiffView({
       return { total, unified, split: null };
     }
 
-    const split = splitHunks.map(({ rows }) =>
+    const split = sh.map(({ rows }) =>
       rows.map((row) => {
         if (row.kind === "context") {
           const line = row.left?.line ?? row.right?.line;
@@ -461,54 +509,78 @@ export function DiffView({
       })
     );
     return { total, unified: null, split };
-  }, [searchOpen, searchQuery, hasSearchableDiff, displayDiff, viewMode, splitHunks]);
+  });
 
-  useEffect(() => {
-    setActiveMatchIndex(0);
-  }, [displayDiff, viewMode, searchQuery]);
+  // Reset active match index when diff, mode, or query changes
+  ctx.watch(
+    () => [displayDiff.get(), props.viewMode.get(), searchQuery.get()] as const,
+    () => {
+      activeMatchIndex.set(0);
+    },
+    { immediate: false }
+  );
 
-  const currentMatchIndex =
-    searchResult.total > 0 && activeMatchIndex < searchResult.total
-      ? activeMatchIndex
-      : 0;
+  const currentMatchIndex = computed(() => {
+    const total = searchResult.get().total;
+    const idx = activeMatchIndex.get();
+    return total > 0 && idx < total ? idx : 0;
+  });
 
-  useEffect(() => {
-    if (searchOpen && hasSearchableDiff) {
-      searchInputRef.current?.focus();
-      searchInputRef.current?.select();
-    }
-  }, [searchOpen, hasSearchableDiff]);
-
-  useLayoutEffect(() => {
-    if (lastScrollKeyRef.current !== displayScrollKey) {
-      lastScrollKeyRef.current = displayScrollKey;
-      pendingScrollResetRef.current = true;
-    }
-
-    if (displayDiff !== prevDiffRef.current) {
-      prevDiffRef.current = displayDiff;
-      if (pendingScrollResetRef.current) {
-        const container = diffScrollRef.current;
-        if (container) {
-          container.scrollTop = 0;
-          container.scrollLeft = 0;
-        }
-        pendingScrollResetRef.current = false;
+  // Focus search input when opening search
+  ctx.watch(
+    () => searchOpen.get() && hasSearchableDiff.get(),
+    (active) => {
+      if (active) {
+        queueMicrotask(() => {
+          searchInputEl?.focus();
+          searchInputEl?.select();
+        });
       }
-    }
-  }, [displayScrollKey, displayDiff]);
+    },
+    { immediate: false }
+  );
 
-  // Maps each in-diff match index to its flattened virtual row so offscreen
-  // matches scroll into view reliably even while virtualized (unmounted).
-  const matchRowIndices = useMemo<number[]>(() => {
-    if (!searchOpen || !hasSearchableDiff || searchResult.total === 0) {
+  // Reset scroll position when switching files
+  let lastScrollKey = displayScrollKey.peek();
+  let prevDiff = displayDiff.peek();
+  let pendingScrollReset = false;
+
+  ctx.watch(
+    () => ({ sk: displayScrollKey.get(), d: displayDiff.get() }),
+    ({ sk, d }) => {
+      if (lastScrollKey !== sk) {
+        lastScrollKey = sk;
+        pendingScrollReset = true;
+      }
+      if (d !== prevDiff) {
+        prevDiff = d;
+        if (pendingScrollReset) {
+          const container = diffScrollEl.peek();
+          if (container) {
+            container.scrollTop = 0;
+            container.scrollLeft = 0;
+          }
+          pendingScrollReset = false;
+        }
+      }
+    },
+    { immediate: false }
+  );
+
+  const matchRowIndices = computed<number[]>(() => {
+    const isOpen = searchOpen.get();
+    const searchable = hasSearchableDiff.get();
+    const sr = searchResult.get();
+    const mode = props.viewMode.get();
+
+    if (!isOpen || !searchable || sr.total === 0) {
       return [];
     }
     const out: number[] = [];
-    if (viewMode === "unified" && searchResult.unified) {
+    if (mode === "unified" && sr.unified) {
       let rowIdx = 0;
-      for (const hunkMatches of searchResult.unified) {
-        rowIdx += 1; // hunk header has no matches
+      for (const hunkMatches of sr.unified) {
+        rowIdx += 1;
         for (const lineMatches of hunkMatches) {
           for (let k = 0; k < lineMatches.length; k++) {
             out.push(rowIdx);
@@ -516,16 +588,14 @@ export function DiffView({
           rowIdx += 1;
         }
       }
-    } else if (viewMode === "split" && searchResult.split) {
+    } else if (mode === "split" && sr.split) {
       let rowIdx = 0;
-      for (const hunkRows of searchResult.split) {
-        rowIdx += 1; // hunk header has no matches
+      for (const hunkRows of sr.split) {
+        rowIdx += 1;
         for (const rowMatches of hunkRows) {
           for (let k = 0; k < (rowMatches.left?.length ?? 0); k++) {
             out.push(rowIdx);
           }
-          // Context rows share the same match array on both sides; pair rows
-          // count right-side matches after left-side ones.
           if (rowMatches.right !== rowMatches.left) {
             for (let k = 0; k < (rowMatches.right?.length ?? 0); k++) {
               out.push(rowIdx);
@@ -536,217 +606,279 @@ export function DiffView({
       }
     }
     return out;
-  }, [searchOpen, hasSearchableDiff, searchResult, viewMode]);
+  });
 
-  useEffect(() => {
+  // Scroll active match into view
+  ctx.watch(
+    () => ({
+      open: searchOpen.get(),
+      searchable: hasSearchableDiff.get(),
+      query: searchQuery.get(),
+      idx: currentMatchIndex.get(),
+      total: searchResult.get().total,
+      indices: matchRowIndices.get(),
+    }),
+    ({ open, searchable, query, idx, total, indices }) => {
+      if (!open || !searchable || !query || total === 0) return;
+      const rowIndex = indices[idx];
+      if (rowIndex === undefined) return;
+      diffVirtualizer.scrollToIndex(rowIndex, { align: "center" });
+    },
+    { immediate: false }
+  );
+
+  const goToNextMatch = () => {
+    const total = searchResult.peek().total;
+    if (total === 0) return;
+    activeMatchIndex.update((prev) => (prev + 1) % total);
+  };
+
+  const goToPrevMatch = () => {
+    const total = searchResult.peek().total;
+    if (total === 0) return;
+    activeMatchIndex.update((prev) => (prev - 1 + total) % total);
+  };
+
+  // Cmd+F, Cmd+G, Escape keyboard shortcuts
+  const handleWindowKeyDown = (e: KeyboardEvent) => {
     if (
-      !searchOpen ||
-      !hasSearchableDiff ||
-      !searchQuery ||
-      searchResult.total === 0
+      (e.metaKey || e.ctrlKey) &&
+      !e.shiftKey &&
+      !e.altKey &&
+      e.key.toLowerCase() === "f"
     ) {
+      if (!hasSearchableDiff.peek() || document.querySelector(".modal-backdrop")) {
+        return;
+      }
+      e.preventDefault();
+      settingsOpen.set(false);
+      searchOpen.set(true);
+      queueMicrotask(() => {
+        searchInputEl?.focus();
+        searchInputEl?.select();
+      });
       return;
     }
-    const rowIndex = matchRowIndices[currentMatchIndex];
-    if (rowIndex === undefined) return;
-    // Virtualizer estimates unmeasured rows, then corrects as they mount.
-    diffVirtualizer.scrollToIndex(rowIndex, { align: "center" });
-  }, [
-    searchOpen,
-    hasSearchableDiff,
-    searchQuery,
-    currentMatchIndex,
-    diff,
-    viewMode,
-    searchResult.total,
-    matchRowIndices,
-    diffVirtualizer,
-  ]);
 
-  const goToNextMatch = useCallback(() => {
-    if (searchResult.total === 0) return;
-    setActiveMatchIndex((prev) => (prev + 1) % searchResult.total);
-  }, [searchResult.total]);
+    if (!searchOpen.peek() || !hasSearchableDiff.peek()) return;
 
-  const goToPrevMatch = useCallback(() => {
-    if (searchResult.total === 0) return;
-    setActiveMatchIndex(
-      (prev) => (prev - 1 + searchResult.total) % searchResult.total
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "g") {
+      e.preventDefault();
+      if (e.shiftKey) {
+        goToPrevMatch();
+      } else {
+        goToNextMatch();
+      }
+      return;
+    }
+
+    if (
+      e.key === "Escape" &&
+      !settingsOpen.peek() &&
+      !document.querySelector(".modal-backdrop") &&
+      !document.querySelector(".repo-popover")
+    ) {
+      e.preventDefault();
+      searchOpen.set(false);
+    }
+  };
+  window.addEventListener("keydown", handleWindowKeyDown);
+  ctx.defer(() => window.removeEventListener("keydown", handleWindowKeyDown));
+
+  const paddingTop = computed(() => {
+    const items = diffVirtualizer.virtualItems.get();
+    return items.length > 0 ? items[0].start : 0;
+  });
+
+  const paddingBottom = computed(() => {
+    const items = diffVirtualizer.virtualItems.get();
+    if (items.length === 0) return 0;
+    return Math.max(
+      0,
+      diffVirtualizer.totalSize.get() - items[items.length - 1].end
     );
-  }, [searchResult.total]);
+  });
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (
-        (e.metaKey || e.ctrlKey) &&
-        !e.shiftKey &&
-        !e.altKey &&
-        e.key.toLowerCase() === "f"
-      ) {
-        if (!hasSearchableDiff || document.querySelector(".modal-backdrop")) {
-          return;
-        }
-        e.preventDefault();
-        setSettingsOpen(false);
-        setSearchOpen(true);
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
-        return;
-      }
+  const getEmptyTitle = () =>
+    typeof props.emptyTitle === "string"
+      ? props.emptyTitle
+      : props.emptyTitle
+        ? props.emptyTitle.get()
+        : "No file selected";
 
-      if (!searchOpen || !hasSearchableDiff) return;
+  const getEmptyDesc = () =>
+    typeof props.emptyDescription === "string"
+      ? props.emptyDescription
+      : props.emptyDescription
+        ? props.emptyDescription.get()
+        : "Select a changed file to inspect its diff.";
 
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "g") {
-        e.preventDefault();
-        if (e.shiftKey) {
-          goToPrevMatch();
-        } else {
-          goToNextMatch();
-        }
-        return;
-      }
-
-      if (
-        e.key === "Escape" &&
-        !settingsOpen &&
-        !document.querySelector(".modal-backdrop") &&
-        !document.querySelector(".repo-popover")
-      ) {
-        e.preventDefault();
-        setSearchOpen(false);
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [searchOpen, hasSearchableDiff, settingsOpen, goToNextMatch, goToPrevMatch]);
-
-  const pathDisplay = displayDiff
-    ? displayDiff.oldPath && displayDiff.oldPath !== displayDiff.path
-      ? `${displayDiff.oldPath} → ${displayDiff.path}`
-      : displayDiff.path
-    : "";
-
-  const pathParts = displayDiff ? splitPath(displayDiff.path) : null;
-
-  // Non-null snapshot for callbacks (TS drops property narrowing inside them).
-  const diffHunks = displayDiff?.hunks ?? [];
-
-  const virtualItems = diffVirtualizer.getVirtualItems();
-  const paddingTop = virtualItems.length > 0 ? virtualItems[0].start : 0;
-  const paddingBottom =
-    virtualItems.length > 0
-      ? Math.max(
-          0,
-          diffVirtualizer.getTotalSize() -
-            virtualItems[virtualItems.length - 1].end
-        )
-      : 0;
+  const imageDiffSignal = computed(() => displayDiff.get()!.imageDiff!);
+  const imagePathSignal = computed(() => displayDiff.get()?.path ?? "");
 
   return (
     <div className="diff-pane">
       <div className="diff-header">
-        <div className="diff-filepath" title={pathDisplay}>
-          {displayDiff && pathParts ? (
-            <>
-              {hasImagePreview ? (
-                <ImageIcon size={14} className="diff-filepath-icon" aria-hidden="true" />
-              ) : (
-                <FileCode2 size={14} className="diff-filepath-icon" aria-hidden="true" />
-              )}
-              <span className="diff-filepath-text">
-                {displayDiff.oldPath && displayDiff.oldPath !== displayDiff.path && (
-                  <span className="file-dir">{displayDiff.oldPath} → </span>
+        <div
+          className="diff-filepath"
+          title={() => {
+            const d = displayDiff.get();
+            if (!d) return "";
+            return d.oldPath && d.oldPath !== d.path
+              ? `${d.oldPath} → ${d.path}`
+              : d.path;
+          }}
+        >
+          {() => {
+            const d = displayDiff.get();
+            if (!d) return "Diff";
+            const parts = splitPath(d.path);
+            const imgPreview = hasImagePreview.get();
+            return (
+              <>
+                {imgPreview ? (
+                  <ImageIcon
+                    size={14}
+                    className="diff-filepath-icon"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <FileCode2
+                    size={14}
+                    className="diff-filepath-icon"
+                    aria-hidden="true"
+                  />
                 )}
-                {pathParts.dir && <span className="file-dir">{pathParts.dir}</span>}
-                <span className="file-basename">{pathParts.base}</span>
-              </span>
-            </>
-          ) : (
-            "Diff"
-          )}
+                <span className="diff-filepath-text">
+                  {d.oldPath && d.oldPath !== d.path && (
+                    <span className="file-dir">{d.oldPath} → </span>
+                  )}
+                  {parts.dir && <span className="file-dir">{parts.dir}</span>}
+                  <span className="file-basename">{parts.base}</span>
+                </span>
+              </>
+            );
+          }}
         </div>
 
-        <div className="diff-header-actions" ref={settingsRef}>
-          {displayDiff && !displayDiff.isBinary && !displayDiff.isTooLarge && (
-            <span className="diff-stats">
-              <span className="stat-pill stat-add">+{displayDiff.additions}</span>
-              <span className="stat-pill stat-del">-{displayDiff.deletions}</span>
-            </span>
-          )}
+        <div
+          className="diff-header-actions"
+          ref={(el) => {
+            settingsEl = el;
+          }}
+        >
+          {() => {
+            const d = displayDiff.get();
+            if (!d || d.isBinary || d.isTooLarge) return null;
+            return (
+              <span className="diff-stats">
+                <span className="stat-pill stat-add">+{d.additions}</span>
+                <span className="stat-pill stat-del">-{d.deletions}</span>
+              </span>
+            );
+          }}
 
-          {canCompareImageModes && (
-            <div className="diff-mode-segmented" role="group" aria-label="Image diff mode">
-              <button
-                type="button"
-                className={`diff-mode-btn${imageDiffMode === "two-up" ? " active" : ""}`}
-                onClick={() => setImageDiffMode("two-up")}
+          {() => {
+            if (!canCompareImageModes.get()) return null;
+            return (
+              <div
+                className="diff-mode-segmented"
+                role="group"
+                aria-label="Image diff mode"
               >
-                2-up
-              </button>
-              <button
-                type="button"
-                className={`diff-mode-btn${imageDiffMode === "swipe" ? " active" : ""}`}
-                onClick={() => setImageDiffMode("swipe")}
-              >
-                Swipe
-              </button>
-              <button
-                type="button"
-                className={`diff-mode-btn${imageDiffMode === "onion" ? " active" : ""}`}
-                onClick={() => setImageDiffMode("onion")}
-              >
-                Onion
-              </button>
-            </div>
-          )}
-
-          {(!showingImagePreview || isTextImage) && (
-            <div className="diff-mode-segmented" role="group" aria-label="Diff view mode">
-              {isTextImage && (
                 <button
                   type="button"
-                  className={`diff-mode-btn${!svgCodeMode ? " active" : ""}`}
-                  onClick={() => setSvgCodeMode(false)}
+                  className={() =>
+                    `diff-mode-btn${imageDiffMode.get() === "two-up" ? " active" : ""}`
+                  }
+                  onClick={() => imageDiffMode.set("two-up")}
                 >
-                  Preview
+                  2-up
                 </button>
-              )}
-              <button
-                type="button"
-                className={`diff-mode-btn${(!isTextImage || svgCodeMode) && viewMode === "unified" ? " active" : ""}`}
-                onClick={() => {
-                  if (isTextImage) setSvgCodeMode(true);
-                  onChangeViewMode("unified");
-                }}
+                <button
+                  type="button"
+                  className={() =>
+                    `diff-mode-btn${imageDiffMode.get() === "swipe" ? " active" : ""}`
+                  }
+                  onClick={() => imageDiffMode.set("swipe")}
+                >
+                  Swipe
+                </button>
+                <button
+                  type="button"
+                  className={() =>
+                    `diff-mode-btn${imageDiffMode.get() === "onion" ? " active" : ""}`
+                  }
+                  onClick={() => imageDiffMode.set("onion")}
+                >
+                  Onion
+                </button>
+              </div>
+            );
+          }}
+
+          {() => {
+            if (showingImagePreview.get() && !isTextImage.get()) return null;
+            const textImg = isTextImage.get();
+            return (
+              <div
+                className="diff-mode-segmented"
+                role="group"
+                aria-label="Diff view mode"
               >
-                Unified
-              </button>
-              <button
-                type="button"
-                className={`diff-mode-btn${(!isTextImage || svgCodeMode) && viewMode === "split" ? " active" : ""}`}
-                onClick={() => {
-                  if (isTextImage) setSvgCodeMode(true);
-                  onChangeViewMode("split");
-                }}
-              >
-                Split
-              </button>
-            </div>
-          )}
+                {textImg && (
+                  <button
+                    type="button"
+                    className={() =>
+                      `diff-mode-btn${!svgCodeMode.get() ? " active" : ""}`
+                    }
+                    onClick={() => svgCodeMode.set(false)}
+                  >
+                    Preview
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={() =>
+                    `diff-mode-btn${(!textImg || svgCodeMode.get()) && props.viewMode.get() === "unified" ? " active" : ""}`
+                  }
+                  onClick={() => {
+                    if (textImg) svgCodeMode.set(true);
+                    props.onChangeViewMode("unified");
+                  }}
+                >
+                  Unified
+                </button>
+                <button
+                  type="button"
+                  className={() =>
+                    `diff-mode-btn${(!textImg || svgCodeMode.get()) && props.viewMode.get() === "split" ? " active" : ""}`
+                  }
+                  onClick={() => {
+                    if (textImg) svgCodeMode.set(true);
+                    props.onChangeViewMode("split");
+                  }}
+                >
+                  Split
+                </button>
+              </div>
+            );
+          }}
 
           <button
             type="button"
-            className={`icon-btn${searchOpen && hasSearchableDiff ? " active" : ""}`}
+            className={() =>
+              `icon-btn${searchOpen.get() && hasSearchableDiff.get() ? " active" : ""}`
+            }
             title="Find in diff (⌘F)"
             aria-label="Find in diff"
-            disabled={!hasSearchableDiff}
+            disabled={() => !hasSearchableDiff.get()}
             onClick={() => {
-              if (searchOpen) {
-                setSearchOpen(false);
+              if (searchOpen.peek()) {
+                searchOpen.set(false);
               } else {
-                setSettingsOpen(false);
-                setSearchOpen(true);
+                settingsOpen.set(false);
+                searchOpen.set(true);
               }
             }}
           >
@@ -755,421 +887,524 @@ export function DiffView({
 
           <button
             type="button"
-            className={`icon-btn${settingsOpen ? " active" : ""}`}
+            className={() => `icon-btn${settingsOpen.get() ? " active" : ""}`}
             title="Diff display settings"
             aria-label="Diff display settings"
-            onClick={() => setSettingsOpen((prev) => !prev)}
+            onClick={() => settingsOpen.update((prev) => !prev)}
           >
             <Settings size={14} />
           </button>
 
-          {settingsOpen && (
-            <div className="diff-settings-popover" role="dialog" aria-label="Diff Settings">
-              <div>
-                <div className="settings-group-label">Diff display</div>
-                <div className="segmented">
-                  <button
-                    type="button"
-                    className={`segmented-btn${viewMode === "unified" ? " active" : ""}`}
-                    onClick={() => onChangeViewMode("unified")}
-                  >
-                    Unified
-                  </button>
-                  <button
-                    type="button"
-                    className={`segmented-btn${viewMode === "split" ? " active" : ""}`}
-                    onClick={() => onChangeViewMode("split")}
-                  >
-                    Split
-                  </button>
+          {() => {
+            if (!settingsOpen.get()) return null;
+            return (
+              <div
+                className="diff-settings-popover"
+                role="dialog"
+                aria-label="Diff Settings"
+              >
+                <div>
+                  <div className="settings-group-label">Diff display</div>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={() =>
+                        `segmented-btn${props.viewMode.get() === "unified" ? " active" : ""}`
+                      }
+                      onClick={() => props.onChangeViewMode("unified")}
+                    >
+                      Unified
+                    </button>
+                    <button
+                      type="button"
+                      className={() =>
+                        `segmented-btn${props.viewMode.get() === "split" ? " active" : ""}`
+                      }
+                      onClick={() => props.onChangeViewMode("split")}
+                    >
+                      Split
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="settings-group-label">Whitespace</div>
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={props.ignoreWhitespace}
+                      onChange={props.onToggleIgnoreWhitespace}
+                    />
+                    Hide whitespace changes
+                  </label>
                 </div>
               </div>
-
-              <div>
-                <div className="settings-group-label">Whitespace</div>
-                <label className="checkbox-label">
-                  <input
-                    type="checkbox"
-                    checked={ignoreWhitespace}
-                    onChange={onToggleIgnoreWhitespace}
-                  />
-                  Hide whitespace changes
-                </label>
-              </div>
-            </div>
-          )}
+            );
+          }}
         </div>
       </div>
 
       <div className="diff-body">
-        {searchOpen && hasSearchableDiff && (
-          <div className="diff-search-box" role="search" aria-label="Find in diff">
-            <input
-              ref={searchInputRef}
-              type="text"
-              className="diff-search-input"
-              placeholder="Find in diff..."
+        {() => {
+          if (!searchOpen.get() || !hasSearchableDiff.get()) return null;
+          return (
+            <div
+              className="diff-search-box"
+              role="search"
               aria-label="Find in diff"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return;
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  if (e.shiftKey) {
-                    goToPrevMatch();
-                  } else {
-                    goToNextMatch();
-                  }
-                } else if (e.key === "Escape") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setSearchOpen(false);
+            >
+              <input
+                ref={(el) => {
+                  searchInputEl = el;
+                }}
+                type="text"
+                className="diff-search-input"
+                placeholder="Find in diff..."
+                aria-label="Find in diff"
+                value={searchQuery}
+                onInput={(e) =>
+                  searchQuery.set((e.currentTarget as HTMLInputElement).value)
                 }
+                onKeyDown={(e) => {
+                  if (e.isComposing) return;
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    if (e.shiftKey) {
+                      goToPrevMatch();
+                    } else {
+                      goToNextMatch();
+                    }
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    searchOpen.set(false);
+                  }
+                }}
+              />
+
+              {() => {
+                if (searchQuery.get().length === 0) return null;
+                const total = searchResult.get().total;
+                const curIdx = currentMatchIndex.get();
+                return (
+                  <span
+                    className={`diff-search-count${total === 0 ? " no-matches" : ""}`}
+                  >
+                    {total > 0 ? curIdx + 1 : 0} / {total}
+                  </span>
+                );
               }}
-            />
 
-            {searchQuery.length > 0 && (
-              <span
-                className={`diff-search-count${searchResult.total === 0 ? " no-matches" : ""}`}
+              <button
+                type="button"
+                className="icon-btn diff-search-btn"
+                title="Previous match (⇧Enter)"
+                aria-label="Previous match"
+                disabled={() => searchResult.get().total === 0}
+                onClick={goToPrevMatch}
               >
-                {searchResult.total > 0 ? currentMatchIndex + 1 : 0} /{" "}
-                {searchResult.total}
-              </span>
-            )}
+                <ChevronUp size={14} />
+              </button>
 
-            <button
-              type="button"
-              className="icon-btn diff-search-btn"
-              title="Previous match (⇧Enter)"
-              aria-label="Previous match"
-              disabled={searchResult.total === 0}
-              onClick={goToPrevMatch}
+              <button
+                type="button"
+                className="icon-btn diff-search-btn"
+                title="Next match (Enter)"
+                aria-label="Next match"
+                disabled={() => searchResult.get().total === 0}
+                onClick={goToNextMatch}
+              >
+                <ChevronDown size={14} />
+              </button>
+
+              <button
+                type="button"
+                className="icon-btn diff-search-btn"
+                title="Close search (Esc)"
+                aria-label="Close search"
+                onClick={() => searchOpen.set(false)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          );
+        }}
+
+        {() => {
+          const err = props.error.get();
+          if (err) {
+            diffScrollEl.set(null);
+            return (
+              <div className="center-state">
+                <FileWarning size={28} color="var(--danger-fg)" />
+                <h3 className="center-state-title">Failed to load diff</h3>
+                <p className="center-state-desc">{err}</p>
+              </div>
+            );
+          }
+
+          const d = displayDiff.get();
+          const isLoading = props.loading.get();
+          if (isLoading && !d) {
+            diffScrollEl.set(null);
+            return (
+              <div className="center-state">
+                <p className="center-state-desc">Loading diff...</p>
+              </div>
+            );
+          }
+
+          if (!d) {
+            diffScrollEl.set(null);
+            return (
+              <div className="center-state">
+                <FileCode2 size={28} color="var(--text-muted)" />
+                <h3 className="center-state-title">{getEmptyTitle()}</h3>
+                <p className="center-state-desc">{getEmptyDesc()}</p>
+              </div>
+            );
+          }
+
+          if (showingImagePreview.get() && d.imageDiff) {
+            diffScrollEl.set(null);
+            return (
+              <ImageDiffView
+                imageDiff={imageDiffSignal}
+                filePath={imagePathSignal}
+                mode={imageDiffMode}
+                onForceLoad={props.onForceLoad}
+              />
+            );
+          }
+
+          if (d.isBinary) {
+            diffScrollEl.set(null);
+            return (
+              <div className="center-state">
+                <FileCode2 size={28} color="var(--text-muted)" />
+                <h3 className="center-state-title">Binary file</h3>
+                <p className="center-state-desc">
+                  {d.message || "Binary file cannot be displayed as text."}
+                </p>
+              </div>
+            );
+          }
+
+          if (d.isTooLarge) {
+            diffScrollEl.set(null);
+            return (
+              <div className="center-state">
+                <FileWarning size={28} color="var(--warning-fg)" />
+                <h3 className="center-state-title">Large diff hidden</h3>
+                <p className="center-state-desc">
+                  {d.message || "This diff is too large to render automatically."}
+                </p>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={props.onForceLoad}
+                >
+                  Load anyway
+                </button>
+              </div>
+            );
+          }
+
+          if (!d.hunks || d.hunks.length === 0) {
+            diffScrollEl.set(null);
+            return (
+              <div className="center-state">
+                <FileCode2 size={28} color="var(--text-muted)" />
+                <h3 className="center-state-title">No textual diff</h3>
+                <p className="center-state-desc">
+                  {d.message || "This file has no textual changes to display."}
+                </p>
+              </div>
+            );
+          }
+
+          const mode = props.viewMode.get();
+          if (mode === "unified") {
+            return (
+              <div
+                className="diff-scroll"
+                ref={(el) => {
+                  diffScrollEl.set(el);
+                }}
+              >
+                <table className="diff-table">
+                  <colgroup>
+                    <col style={{ width: "44px" }} />
+                    <col style={{ width: "44px" }} />
+                    <col style={{ width: "20px" }} />
+                    <col />
+                  </colgroup>
+                  <tbody>
+                    {() => {
+                      const pt = paddingTop.get();
+                      if (pt <= 0) return null;
+                      return (
+                        <tr className="diff-spacer-row" aria-hidden="true">
+                          <td colspan={4} style={{ height: `${pt}px` }} />
+                        </tr>
+                      );
+                    }}
+                    <For
+                      each={diffVirtualizer.virtualItems}
+                      key={(v) => `${displayScrollKey.peek()}|u|${v.index}`}
+                    >
+                      {(vItem) => {
+                        const idx = vItem.peek().index;
+                        const row = unifiedRows.peek()[idx];
+                        if (!row) return null;
+                        if (row.kind === "hunk-header") {
+                          const header =
+                            displayDiff.peek()?.hunks?.[row.hunkIndex]?.header ??
+                            "";
+                          return (
+                            <tr
+                              data-index={idx}
+                              ref={(el) => diffVirtualizer.measureElement(el)}
+                              className="diff-hunk-row"
+                            >
+                              <td className="gutter-hunk" colspan={2}>
+                                ⋯
+                              </td>
+                              <td className="diff-hunk-marker" />
+                              <td className="diff-hunk-code">{header}</td>
+                            </tr>
+                          );
+                        }
+
+                        const hunk = displayDiff.peek()?.hunks?.[row.hunkIndex];
+                        const line = hunk?.lines?.[row.lineIndex];
+                        if (!line) return null;
+
+                        const rowClass =
+                          line.type === "add"
+                            ? "diff-line-row diff-line-add"
+                            : line.type === "del"
+                              ? "diff-line-row diff-line-del"
+                              : "diff-line-row";
+                        const marker =
+                          line.type === "add"
+                            ? "+"
+                            : line.type === "del"
+                              ? "-"
+                              : " ";
+
+                        return (
+                          <tr
+                            data-index={idx}
+                            ref={(el) => diffVirtualizer.measureElement(el)}
+                            className={rowClass}
+                          >
+                            <td className="diff-gutter">
+                              {line.oldLine > 0 ? line.oldLine : ""}
+                            </td>
+                            <td className="diff-gutter">
+                              {line.newLine > 0 ? line.newLine : ""}
+                            </td>
+                            <td className="diff-marker">{marker}</td>
+                            <td className="diff-code">
+                              {() => {
+                                const hl = displayHighlighted.get();
+                                const spans: RenderedSpan[] =
+                                  hl?.[row.hunkIndex]?.lines[row.lineIndex] ??
+                                  (line.segments && line.segments.length > 0
+                                    ? line.segments.map((s) => ({
+                                        text: s.text,
+                                        changed: s.changed,
+                                      }))
+                                    : [{ text: line.content, changed: false }]);
+                                const sr = searchResult.get();
+                                const activeIdx = currentMatchIndex.get();
+                                return renderSpans(
+                                  spans,
+                                  line.type,
+                                  sr.unified?.[row.hunkIndex]?.[row.lineIndex],
+                                  activeIdx
+                                );
+                              }}
+                            </td>
+                          </tr>
+                        );
+                      }}
+                    </For>
+                    {() => {
+                      const pb = paddingBottom.get();
+                      if (pb <= 0) return null;
+                      return (
+                        <tr className="diff-spacer-row" aria-hidden="true">
+                          <td colspan={4} style={{ height: `${pb}px` }} />
+                        </tr>
+                      );
+                    }}
+                  </tbody>
+                </table>
+              </div>
+            );
+          }
+
+          return (
+            <div
+              className="diff-scroll"
+              ref={(el) => {
+                diffScrollEl.set(el);
+              }}
             >
-              <ChevronUp size={14} />
-            </button>
-
-            <button
-              type="button"
-              className="icon-btn diff-search-btn"
-              title="Next match (Enter)"
-              aria-label="Next match"
-              disabled={searchResult.total === 0}
-              onClick={goToNextMatch}
-            >
-              <ChevronDown size={14} />
-            </button>
-
-            <button
-              type="button"
-              className="icon-btn diff-search-btn"
-              title="Close search (Esc)"
-              aria-label="Close search"
-              onClick={() => setSearchOpen(false)}
-            >
-              <X size={14} />
-            </button>
-          </div>
-        )}
-
-        {error ? (
-          <div className="center-state">
-            <FileWarning size={28} color="var(--danger-fg)" />
-            <h3 className="center-state-title">Failed to load diff</h3>
-            <p className="center-state-desc">{error}</p>
-          </div>
-        ) : loading && !displayDiff ? (
-          <div className="center-state">
-            <p className="center-state-desc">Loading diff...</p>
-          </div>
-        ) : !displayDiff ? (
-          <div className="center-state">
-            <FileCode2 size={28} color="var(--text-muted)" />
-            <h3 className="center-state-title">{emptyTitle}</h3>
-            <p className="center-state-desc">{emptyDescription}</p>
-          </div>
-        ) : showingImagePreview && displayDiff.imageDiff ? (
-          <ImageDiffView
-            imageDiff={displayDiff.imageDiff}
-            filePath={displayDiff.path}
-            mode={imageDiffMode}
-            onForceLoad={onForceLoad}
-          />
-        ) : displayDiff.isBinary ? (
-          <div className="center-state">
-            <FileCode2 size={28} color="var(--text-muted)" />
-            <h3 className="center-state-title">Binary file</h3>
-            <p className="center-state-desc">
-              {displayDiff.message || "Binary file cannot be displayed as text."}
-            </p>
-          </div>
-        ) : displayDiff.isTooLarge ? (
-          <div className="center-state">
-            <FileWarning size={28} color="var(--warning-fg)" />
-            <h3 className="center-state-title">Large diff hidden</h3>
-            <p className="center-state-desc">
-              {displayDiff.message || "This diff is too large to render automatically."}
-            </p>
-            <button type="button" className="btn" onClick={onForceLoad}>
-              Load anyway
-            </button>
-          </div>
-        ) : !displayDiff.hunks || displayDiff.hunks.length === 0 ? (
-          <div className="center-state">
-            <FileCode2 size={28} color="var(--text-muted)" />
-            <h3 className="center-state-title">No textual diff</h3>
-            <p className="center-state-desc">
-              {displayDiff.message || "This file has no textual changes to display."}
-            </p>
-          </div>
-        ) : viewMode === "unified" ? (
-          <div className="diff-scroll" ref={diffScrollRef}>
-            <table className="diff-table">
-              <colgroup>
-                <col style={{ width: "44px" }} />
-                <col style={{ width: "44px" }} />
-                <col style={{ width: "20px" }} />
-                <col />
-              </colgroup>
-              <tbody>
-                {paddingTop > 0 && (
-                  <tr className="diff-spacer-row" aria-hidden="true">
-                    <td colSpan={4} style={{ height: `${paddingTop}px` }} />
-                  </tr>
-                )}
-                {virtualItems.map((virtualRow) => {
-                  const row = unifiedRows[virtualRow.index];
-                  if (!row) return null;
-                  const rowKey = `${displayScrollKey}|u|${virtualRow.index}`;
-                  if (row.kind === "hunk-header") {
-                    return renderUnifiedHunkHeader(
-                      rowKey,
-                      virtualRow.index,
-                      diffVirtualizer.measureElement,
-                      diffHunks[row.hunkIndex]?.header ?? ""
+              <table className="diff-table diff-table-split">
+                <colgroup>
+                  <col style={{ width: "44px" }} />
+                  <col style={{ width: "20px" }} />
+                  <col style={{ width: "calc(50% - 64px)" }} />
+                  <col style={{ width: "44px" }} />
+                  <col style={{ width: "20px" }} />
+                  <col style={{ width: "calc(50% - 64px)" }} />
+                </colgroup>
+                <tbody>
+                  {() => {
+                    const pt = paddingTop.get();
+                    if (pt <= 0) return null;
+                    return (
+                      <tr className="diff-spacer-row" aria-hidden="true">
+                        <td colspan={6} style={{ height: `${pt}px` }} />
+                      </tr>
                     );
-                  }
-                  return renderUnifiedLine(
-                    rowKey,
-                    virtualRow.index,
-                    diffVirtualizer.measureElement,
-                    diffHunks[row.hunkIndex],
-                    row.lineIndex,
-                    displayHighlighted?.[row.hunkIndex],
-                    searchResult.unified?.[row.hunkIndex],
-                    currentMatchIndex
-                  );
-                })}
-                {paddingBottom > 0 && (
-                  <tr className="diff-spacer-row" aria-hidden="true">
-                    <td colSpan={4} style={{ height: `${paddingBottom}px` }} />
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="diff-scroll" ref={diffScrollRef}>
-            <table className="diff-table diff-table-split">
-              <colgroup>
-                <col style={{ width: "44px" }} />
-                <col style={{ width: "20px" }} />
-                <col style={{ width: "calc(50% - 64px)" }} />
-                <col style={{ width: "44px" }} />
-                <col style={{ width: "20px" }} />
-                <col style={{ width: "calc(50% - 64px)" }} />
-              </colgroup>
-              <tbody>
-                {paddingTop > 0 && (
-                  <tr className="diff-spacer-row" aria-hidden="true">
-                    <td colSpan={6} style={{ height: `${paddingTop}px` }} />
-                  </tr>
-                )}
-                {virtualItems.map((virtualRow) => {
-                  const row = splitRows[virtualRow.index];
-                  if (!row) return null;
-                  const rowKey = `${displayScrollKey}|s|${virtualRow.index}`;
-                  if (row.kind === "hunk-header") {
-                    return renderSplitHunkHeader(
-                      rowKey,
-                      virtualRow.index,
-                      diffVirtualizer.measureElement,
-                      splitHunks[row.hunkIndex]?.hunk.header ?? ""
+                  }}
+                  <For
+                    each={diffVirtualizer.virtualItems}
+                    key={(v) => `${displayScrollKey.peek()}|s|${v.index}`}
+                  >
+                    {(vItem) => {
+                      const idx = vItem.peek().index;
+                      const row = splitRows.peek()[idx];
+                      if (!row) return null;
+                      if (row.kind === "hunk-header") {
+                        const header =
+                          splitHunks.peek()[row.hunkIndex]?.hunk.header ?? "";
+                        return (
+                          <tr
+                            data-index={idx}
+                            ref={(el) => diffVirtualizer.measureElement(el)}
+                            className="diff-hunk-row"
+                          >
+                            <td className="gutter-hunk">⋯</td>
+                            <td className="diff-hunk-marker" />
+                            <td colspan={4} className="diff-hunk-code">
+                              {header}
+                            </td>
+                          </tr>
+                        );
+                      }
+
+                      const initSplitRow =
+                        splitHunks.peek()[row.hunkIndex]?.rows[row.rowIndex];
+                      if (!initSplitRow) return null;
+                      const leftInit = initSplitRow.left;
+                      const rightInit = initSplitRow.right;
+                      const leftClass = !leftInit
+                        ? "diff-line-empty"
+                        : leftInit.line.type === "del"
+                          ? "diff-line-del"
+                          : "";
+                      const rightClass = !rightInit
+                        ? "diff-line-empty"
+                        : rightInit.line.type === "add"
+                          ? "diff-line-add"
+                          : "";
+
+                      return (
+                        <tr
+                          data-index={idx}
+                          ref={(el) => diffVirtualizer.measureElement(el)}
+                          className="diff-line-row"
+                        >
+                          <td className={`diff-gutter ${leftClass}`}>
+                            {leftInit && leftInit.line.oldLine > 0
+                              ? leftInit.line.oldLine
+                              : ""}
+                          </td>
+                          <td className={`diff-marker ${leftClass}`}>
+                            {leftInit
+                              ? leftInit.line.type === "del"
+                                ? "-"
+                                : " "
+                              : ""}
+                          </td>
+                          <td className={`diff-code ${leftClass}`}>
+                            {() => {
+                              const curRow =
+                                splitHunks.get()[row.hunkIndex]?.rows[
+                                  row.rowIndex
+                                ];
+                              const left = curRow?.left;
+                              if (!left) return "\u200b";
+                              const sr = searchResult.get();
+                              const rowMatches =
+                                sr.split?.[row.hunkIndex]?.[row.rowIndex];
+                              return renderSpans(
+                                left.spans,
+                                left.line.type,
+                                rowMatches?.left,
+                                currentMatchIndex.get()
+                              );
+                            }}
+                          </td>
+
+                          <td
+                            className={`diff-gutter diff-split-divider ${rightClass}`}
+                          >
+                            {rightInit && rightInit.line.newLine > 0
+                              ? rightInit.line.newLine
+                              : ""}
+                          </td>
+                          <td className={`diff-marker ${rightClass}`}>
+                            {rightInit
+                              ? rightInit.line.type === "add"
+                                ? "+"
+                                : " "
+                              : ""}
+                          </td>
+                          <td className={`diff-code ${rightClass}`}>
+                            {() => {
+                              const curRow =
+                                splitHunks.get()[row.hunkIndex]?.rows[
+                                  row.rowIndex
+                                ];
+                              const right = curRow?.right;
+                              if (!right) return "\u200b";
+                              const sr = searchResult.get();
+                              const rowMatches =
+                                sr.split?.[row.hunkIndex]?.[row.rowIndex];
+                              return renderSpans(
+                                right.spans,
+                                right.line.type,
+                                rowMatches?.right,
+                                currentMatchIndex.get(),
+                                curRow.kind !== "context"
+                              );
+                            }}
+                          </td>
+                        </tr>
+                      );
+                    }}
+                  </For>
+                  {() => {
+                    const pb = paddingBottom.get();
+                    if (pb <= 0) return null;
+                    return (
+                      <tr className="diff-spacer-row" aria-hidden="true">
+                        <td colspan={6} style={{ height: `${pb}px` }} />
+                      </tr>
                     );
-                  }
-                  return renderSplitRow(
-                    rowKey,
-                    virtualRow.index,
-                    diffVirtualizer.measureElement,
-                    splitHunks[row.hunkIndex]?.rows[row.rowIndex],
-                    searchResult.split?.[row.hunkIndex]?.[row.rowIndex],
-                    currentMatchIndex
-                  );
-                })}
-                {paddingBottom > 0 && (
-                  <tr className="diff-spacer-row" aria-hidden="true">
-                    <td colSpan={6} style={{ height: `${paddingBottom}px` }} />
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
+                  }}
+                </tbody>
+              </table>
+            </div>
+          );
+        }}
       </div>
     </div>
-  );
-}
-
-function renderUnifiedHunkHeader(
-  rowKey: string,
-  index: number,
-  measureRef: (node: HTMLTableRowElement | null) => void,
-  header: string
-) {
-  return (
-    <tr
-      key={rowKey}
-      data-index={index}
-      ref={measureRef}
-      className="diff-hunk-row"
-    >
-      <td className="gutter-hunk" colSpan={2}>
-        ⋯
-      </td>
-      <td className="diff-hunk-marker" />
-      <td className="diff-hunk-code">{header}</td>
-    </tr>
-  );
-}
-
-function renderSplitHunkHeader(
-  rowKey: string,
-  index: number,
-  measureRef: (node: HTMLTableRowElement | null) => void,
-  header: string
-) {
-  return (
-    <tr
-      key={rowKey}
-      data-index={index}
-      ref={measureRef}
-      className="diff-hunk-row"
-    >
-      <td className="gutter-hunk">⋯</td>
-      <td className="diff-hunk-marker" />
-      <td colSpan={4} className="diff-hunk-code">
-        {header}
-      </td>
-    </tr>
-  );
-}
-
-function renderUnifiedLine(
-  rowKey: string,
-  index: number,
-  measureRef: (node: HTMLTableRowElement | null) => void,
-  hunk: DiffHunk | undefined,
-  lineIndex: number,
-  highlighted: HighlightedHunk | undefined,
-  hunkMatches: LineMatch[][] | undefined,
-  activeMatchIndex: number
-) {
-  const line = hunk?.lines?.[lineIndex];
-  if (!line) return null;
-  const spans: RenderedSpan[] =
-    highlighted?.lines[lineIndex] ??
-    (line.segments && line.segments.length > 0
-      ? line.segments.map((s) => ({ text: s.text, changed: s.changed }))
-      : [{ text: line.content, changed: false }]);
-
-  const rowClass =
-    line.type === "add"
-      ? "diff-line-row diff-line-add"
-      : line.type === "del"
-        ? "diff-line-row diff-line-del"
-        : "diff-line-row";
-
-  const marker = line.type === "add" ? "+" : line.type === "del" ? "-" : " ";
-
-  return (
-    <tr key={rowKey} data-index={index} ref={measureRef} className={rowClass}>
-      <td className="diff-gutter">
-        {line.oldLine > 0 ? line.oldLine : ""}
-      </td>
-      <td className="diff-gutter">
-        {line.newLine > 0 ? line.newLine : ""}
-      </td>
-      <td className="diff-marker">{marker}</td>
-      <td className="diff-code">
-        {renderSpans(spans, line.type, hunkMatches?.[lineIndex], activeMatchIndex)}
-      </td>
-    </tr>
-  );
-}
-
-function renderSplitRow(
-  rowKey: string,
-  index: number,
-  measureRef: (node: HTMLTableRowElement | null) => void,
-  row: SplitRow | undefined,
-  rowMatches: { left?: LineMatch[]; right?: LineMatch[] } | undefined,
-  activeMatchIndex: number
-) {
-  if (!row) return null;
-  const left = row.left;
-  const right = row.right;
-  const leftClass = !left
-    ? "diff-line-empty"
-    : left.line.type === "del"
-      ? "diff-line-del"
-      : "";
-  const rightClass = !right
-    ? "diff-line-empty"
-    : right.line.type === "add"
-      ? "diff-line-add"
-      : "";
-
-  return (
-    <tr
-      key={rowKey}
-      data-index={index}
-      ref={measureRef}
-      className="diff-line-row"
-    >
-      <td className={`diff-gutter ${leftClass}`}>
-        {left && left.line.oldLine > 0 ? left.line.oldLine : ""}
-      </td>
-      <td className={`diff-marker ${leftClass}`}>
-        {left ? (left.line.type === "del" ? "-" : " ") : ""}
-      </td>
-      <td className={`diff-code ${leftClass}`}>
-        {left
-          ? renderSpans(
-              left.spans,
-              left.line.type,
-              rowMatches?.left,
-              activeMatchIndex
-            )
-          : "\u200b"}
-      </td>
-
-      <td className={`diff-gutter diff-split-divider ${rightClass}`}>
-        {right && right.line.newLine > 0 ? right.line.newLine : ""}
-      </td>
-      <td className={`diff-marker ${rightClass}`}>
-        {right ? (right.line.type === "add" ? "+" : " ") : ""}
-      </td>
-      <td className={`diff-code ${rightClass}`}>
-        {right
-          ? renderSpans(
-              right.spans,
-              right.line.type,
-              rowMatches?.right,
-              activeMatchIndex,
-              row.kind !== "context"
-            )
-          : "\u200b"}
-      </td>
-    </tr>
   );
 }

@@ -1,27 +1,45 @@
+import { isSignal, type Context, type ReadonlySignal } from "underreact";
+
 interface StatusBadgeProps {
-  status: string;
+  status: string | ReadonlySignal<string> | (() => string);
 }
 
-export function StatusBadge({ status }: StatusBadgeProps) {
-  const normalized = status || "M";
-  const cls =
-    normalized === "?"
-      ? "status-badge status-untracked"
-      : `status-badge status-${normalized}`;
-  const label = normalized === "?" ? "+" : normalized;
-  const titleMap: Record<string, string> = {
-    M: "Modified",
-    A: "Added",
-    D: "Deleted",
-    R: "Renamed",
-    C: "Copied",
-    "?": "Untracked",
-    U: "Conflicted",
-    T: "Type changed",
+const TITLE_MAP: Record<string, string> = {
+  M: "Modified",
+  A: "Added",
+  D: "Deleted",
+  R: "Renamed",
+  C: "Copied",
+  "?": "Untracked",
+  U: "Conflicted",
+  T: "Type changed",
+};
+
+export function StatusBadge(props: StatusBadgeProps, _ctx: Context) {
+  const getStatus = () => {
+    const s = props.status;
+    if (isSignal(s)) return s.get() || "M";
+    if (typeof s === "function") return s() || "M";
+    return s || "M";
   };
+
   return (
-    <span className={cls} title={titleMap[normalized] ?? normalized}>
-      {label}
+    <span
+      className={() => {
+        const normalized = getStatus();
+        return normalized === "?"
+          ? "status-badge status-untracked"
+          : `status-badge status-${normalized}`;
+      }}
+      title={() => {
+        const normalized = getStatus();
+        return TITLE_MAP[normalized] ?? normalized;
+      }}
+    >
+      {() => {
+        const normalized = getStatus();
+        return normalized === "?" ? "+" : normalized;
+      }}
     </span>
   );
 }

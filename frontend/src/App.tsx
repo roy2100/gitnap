@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { FolderGit2, Plus } from "lucide-react";
+import { batch, computed, signal, type Context } from "underreact";
 import { GitService } from "../bindings/gitnap";
 import type {
   BranchInfo,
@@ -17,6 +16,7 @@ import { CommitDetailPane, commitFileKey } from "./components/CommitDetailPane";
 import { ContributionsView } from "./components/ContributionsView";
 import { DeleteBranchModal } from "./components/DeleteBranchModal";
 import { DiffView, type DiffViewMode } from "./components/DiffView";
+import { FolderGit2, Plus } from "./components/Icons";
 import { Sidebar, changeFileKey, type SidebarTab } from "./components/Sidebar";
 import { TopBar, type SyncAction } from "./components/TopBar";
 import { prewarmHighlighter } from "./lib/highlighter";
@@ -45,7 +45,12 @@ function commitDiffKey(
   return `${repoPath}\0${hash}\0${filePath}\0${oldPath}\0${ignoreWhitespace ? "w" : ""}\0${forceLoad ? "force" : ""}`;
 }
 
-function readSavedWidth(key: string, fallback: number, min: number, max: number): number {
+function readSavedWidth(
+  key: string,
+  fallback: number,
+  min: number,
+  max: number
+): number {
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return fallback;
@@ -64,230 +69,269 @@ function formatError(err: unknown): string {
   return String(err);
 }
 
-export function App() {
-  const [repos, setRepos] = useState<RepoEntry[]>([]);
-  const [activeRepoPath, setActiveRepoPath] = useState("");
-  const [repoInfo, setRepoInfo] = useState<RepoInfo | null>(null);
-  const [branchList, setBranchList] = useState<BranchList | null>(null);
-  const [appError, setAppError] = useState("");
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [syncAction, setSyncAction] = useState<SyncAction>(null);
-  const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
-  const [addModalOpen, setAddModalOpen] = useState(false);
-  const [branchToDelete, setBranchToDelete] = useState<BranchInfo | null>(null);
-  const [activityOpen, setActivityOpen] = useState(false);
-  const [activityRefreshToken, setActivityRefreshToken] = useState(0);
+export function App(_props: Record<string, never>, ctx: Context) {
+  const repos = signal<RepoEntry[]>([]);
+  const activeRepoPath = signal("");
+  const repoInfo = signal<RepoInfo | null>(null);
+  const branchList = signal<BranchList | null>(null);
+  const appError = signal("");
+  const isRefreshing = signal(false);
+  const syncAction = signal<SyncAction>(null);
+  const lastRefreshedAt = signal<Date | null>(null);
+  const addModalOpen = signal(false);
+  const branchToDelete = signal<BranchInfo | null>(null);
+  const activityOpen = signal(false);
+  const activityRefreshToken = signal(0);
 
-  const [activeTab, setActiveTab] = useState<SidebarTab>("changes");
+  const activeTab = signal<SidebarTab>("changes");
 
   // Changes & Commit composer state
-  const [changes, setChanges] = useState<ChangedFile[]>([]);
-  const [changesFilter, setChangesFilter] = useState("");
-  const [selectedChange, setSelectedChange] = useState<ChangedFile | null>(null);
-  const [uncheckedKeys, setUncheckedKeys] = useState<Set<string>>(() => new Set());
-  const [commitSummary, setCommitSummary] = useState("");
-  const [commitDescription, setCommitDescription] = useState("");
-  const [isCommitting, setIsCommitting] = useState(false);
+  const changes = signal<ChangedFile[]>([]);
+  const changesFilter = signal("");
+  const selectedChange = signal<ChangedFile | null>(null);
+  const uncheckedKeys = signal<Set<string>>(new Set());
+  const commitSummary = signal("");
+  const commitDescription = signal("");
+  const isCommitting = signal(false);
 
   // History state
-  const [commits, setCommits] = useState<CommitSummary[]>([]);
-  const [incomingCommits, setIncomingCommits] = useState<CommitSummary[]>([]);
-  const [commitFilter, setCommitFilter] = useState("");
-  const [debouncedCommitFilter, setDebouncedCommitFilter] = useState("");
-  const [hasMoreCommits, setHasMoreCommits] = useState(false);
-  const [loadingMoreCommits, setLoadingMoreCommits] = useState(false);
-  const [selectedCommitHash, setSelectedCommitHash] = useState("");
-  const [commitDetail, setCommitDetail] = useState<CommitDetail | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState("");
-  const [selectedCommitFile, setSelectedCommitFile] = useState<CommitFile | null>(null);
+  const commits = signal<CommitSummary[]>([]);
+  const incomingCommits = signal<CommitSummary[]>([]);
+  const commitFilter = signal("");
+  const debouncedCommitFilter = signal("");
+  const hasMoreCommits = signal(false);
+  const loadingMoreCommits = signal(false);
+  const selectedCommitHash = signal("");
+  const commitDetail = signal<CommitDetail | null>(null);
+  const detailLoading = signal(false);
+  const detailError = signal("");
+  const selectedCommitFile = signal<CommitFile | null>(null);
 
   // Diff viewer state & preferences
-  const [viewMode, setViewMode] = useState<DiffViewMode>("unified");
-  const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
-  const viewModeRef = useRef<DiffViewMode>(viewMode);
-  viewModeRef.current = viewMode;
-  const ignoreWhitespaceRef = useRef(ignoreWhitespace);
-  ignoreWhitespaceRef.current = ignoreWhitespace;
-  const [forceLoadDiff, setForceLoadDiff] = useState(false);
-  const [diff, setDiff] = useState<DiffResult | null>(null);
-  const [diffLoading, setDiffLoading] = useState(false);
-  const [diffError, setDiffError] = useState("");
+  const viewMode = signal<DiffViewMode>("unified");
+  const ignoreWhitespace = signal(false);
+  const forceLoadDiff = signal(false);
+  const diff = signal<DiffResult | null>(null);
+  const diffLoading = signal(false);
+  const diffError = signal("");
 
-  const handleChangeViewMode = useCallback((mode: DiffViewMode) => {
-    viewModeRef.current = mode;
-    setViewMode(mode);
-    GitService.SetDiffPreferences(mode, ignoreWhitespaceRef.current).catch(
-      (err) => {
-        setAppError(formatError(err));
-      }
-    );
-  }, []);
-
-  const handleToggleIgnoreWhitespace = useCallback(() => {
-    const next = !ignoreWhitespaceRef.current;
-    ignoreWhitespaceRef.current = next;
-    setIgnoreWhitespace(next);
-    GitService.SetDiffPreferences(viewModeRef.current, next).catch((err) => {
-      setAppError(formatError(err));
+  const handleChangeViewMode = (mode: DiffViewMode) => {
+    viewMode.set(mode);
+    GitService.SetDiffPreferences(mode, ignoreWhitespace.peek()).catch((err) => {
+      appError.set(formatError(err));
     });
-  }, []);
+  };
+
+  const handleToggleIgnoreWhitespace = () => {
+    const next = !ignoreWhitespace.peek();
+    ignoreWhitespace.set(next);
+    GitService.SetDiffPreferences(viewMode.peek(), next).catch((err) => {
+      appError.set(formatError(err));
+    });
+  };
 
   // Resizable pane widths
-  const [sidebarWidth, setSidebarWidth] = useState(() =>
+  const sidebarWidth = signal(
     readSavedWidth("gitnap.sidebarWidth", DEFAULT_SIDEBAR_WIDTH, 200, 480)
   );
-  const [filesPaneWidth, setFilesPaneWidth] = useState(() =>
+  const filesPaneWidth = signal(
     readSavedWidth("gitnap.filesPaneWidth", DEFAULT_FILES_PANE_WIDTH, 180, 520)
   );
 
-  useEffect(() => {
-    try {
-      localStorage.setItem("gitnap.sidebarWidth", String(sidebarWidth));
-    } catch {
-      // Ignore storage errors.
-    }
-  }, [sidebarWidth]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem("gitnap.filesPaneWidth", String(filesPaneWidth));
-    } catch {
-      // Ignore storage errors.
-    }
-  }, [filesPaneWidth]);
-
-  const startResize = useCallback(
-    (
-      e: React.MouseEvent,
-      initialWidth: number,
-      min: number,
-      max: number,
-      setter: (w: number) => void
-    ) => {
-      e.preventDefault();
-      const startX = e.clientX;
-      const setResizeClass = (width: number) => {
-        document.body.classList.remove("is-resizing", "is-resizing-min", "is-resizing-max");
-        if (width <= min) {
-          document.body.classList.add("is-resizing-min");
-        } else if (width >= max) {
-          document.body.classList.add("is-resizing-max");
-        } else {
-          document.body.classList.add("is-resizing");
-        }
-      };
-      setResizeClass(initialWidth);
-
-      const onMouseMove = (ev: MouseEvent) => {
-        const next = Math.max(min, Math.min(max, initialWidth + (ev.clientX - startX)));
-        setResizeClass(next);
-        setter(next);
-      };
-
-      const onMouseUp = () => {
-        document.body.classList.remove("is-resizing", "is-resizing-min", "is-resizing-max");
-        window.removeEventListener("mousemove", onMouseMove);
-        window.removeEventListener("mouseup", onMouseUp);
-      };
-
-      window.addEventListener("mousemove", onMouseMove);
-      window.addEventListener("mouseup", onMouseUp);
+  ctx.watch(
+    sidebarWidth,
+    (w) => {
+      try {
+        localStorage.setItem("gitnap.sidebarWidth", String(w));
+      } catch {
+        // Ignore storage errors.
+      }
     },
-    []
+    { immediate: false }
   );
+
+  ctx.watch(
+    filesPaneWidth,
+    (w) => {
+      try {
+        localStorage.setItem("gitnap.filesPaneWidth", String(w));
+      } catch {
+        // Ignore storage errors.
+      }
+    },
+    { immediate: false }
+  );
+
+  let stopActiveResize: (() => void) | null = null;
+  ctx.defer(() => {
+    stopActiveResize?.();
+  });
+
+  const startResize = (
+    e: MouseEvent,
+    initialWidth: number,
+    min: number,
+    max: number,
+    setter: (w: number) => void
+  ) => {
+    e.preventDefault();
+    stopActiveResize?.();
+    const startX = e.clientX;
+    const setResizeClass = (width: number) => {
+      document.body.classList.remove(
+        "is-resizing",
+        "is-resizing-min",
+        "is-resizing-max"
+      );
+      if (width <= min) {
+        document.body.classList.add("is-resizing-min");
+      } else if (width >= max) {
+        document.body.classList.add("is-resizing-max");
+      } else {
+        document.body.classList.add("is-resizing");
+      }
+    };
+    setResizeClass(initialWidth);
+
+    const onMouseMove = (ev: MouseEvent) => {
+      const next = Math.max(
+        min,
+        Math.min(max, initialWidth + (ev.clientX - startX))
+      );
+      setResizeClass(next);
+      setter(next);
+    };
+
+    const cleanup = () => {
+      document.body.classList.remove(
+        "is-resizing",
+        "is-resizing-min",
+        "is-resizing-max"
+      );
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", cleanup);
+      if (stopActiveResize === cleanup) {
+        stopActiveResize = null;
+      }
+    };
+
+    stopActiveResize = cleanup;
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", cleanup);
+  };
 
   // Monotonic sequence counters to guard against stale async responses.
-  const repoSeqRef = useRef(0);
-  const commitsSeqRef = useRef(0);
-  const detailSeqRef = useRef(0);
-  const pendingCommitHashRef = useRef("");
-  const diffSeqRef = useRef(0);
-  const lastRefreshMsRef = useRef(Date.now());
-  const isRefreshingRef = useRef(false);
-  const skipNextRepoLoadPathRef = useRef("");
-  const skipNextDiffKeyRef = useRef("");
-  const lastLoadedCommitFilterRef = useRef<string | null>(null);
+  let repoSeq = 0;
+  let commitsSeq = 0;
+  let detailSeq = 0;
+  let pendingCommitHash = "";
+  let diffSeq = 0;
+  let lastRefreshMs = Date.now();
+  let skipNextRepoLoadPath = "";
+  let skipNextDiffKey = "";
+  let lastLoadedCommitFilter: string | null = null;
 
-  const historyListRef = useRef<HTMLDivElement>(null);
-  const commitFilesListRef = useRef<HTMLDivElement>(null);
-
-  // Keep latest selections in refs for clean refresh reads without effect loops.
-  const activeTabRef = useRef<SidebarTab>(activeTab);
-  activeTabRef.current = activeTab;
-  const selectedChangeRef = useRef<ChangedFile | null>(null);
-  selectedChangeRef.current = selectedChange;
-  const selectedCommitHashRef = useRef("");
-  selectedCommitHashRef.current = selectedCommitHash;
-  const selectedCommitFileRef = useRef<CommitFile | null>(null);
-  selectedCommitFileRef.current = selectedCommitFile;
+  let historyListEl: HTMLDivElement | null = null;
+  let commitFilesListEl: HTMLDivElement | null = null;
 
   // Debounce commit search input so rapid typing doesn't spam git log.
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedCommitFilter(commitFilter);
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [commitFilter]);
-
-  const loadWorkingDiff = useCallback(
-    async (
-      repoPath: string,
-      file: ChangedFile | null,
-      hideWs: boolean,
-      force: boolean
-    ) => {
-      const seq = ++diffSeqRef.current;
-      if (!repoPath || !file) {
-        setDiff(null);
-        setDiffError("");
-        setDiffLoading(false);
-        return;
-      }
-
-      setDiffLoading(true);
-      setDiffError("");
-      try {
-        const res = await GitService.GetWorkingFileDiff(
-          repoPath,
-          file.path,
-          file.oldPath ?? "",
-          file.status,
-          hideWs,
-          force
-        );
-        if (seq !== diffSeqRef.current) return;
-        setDiff(res);
-      } catch (err) {
-        if (seq !== diffSeqRef.current) return;
-        setDiff(null);
-        setDiffError(formatError(err));
-      } finally {
-        if (seq === diffSeqRef.current) {
-          setDiffLoading(false);
-        }
-      }
+  ctx.watch(
+    commitFilter,
+    (val, onCleanup) => {
+      const timer = window.setTimeout(() => {
+        debouncedCommitFilter.set(val);
+      }, 200);
+      onCleanup(() => window.clearTimeout(timer));
     },
-    []
+    { immediate: false }
   );
 
-  const loadCommitDiff = useCallback(
-    async (
-      repoPath: string,
-      hash: string,
-      file: CommitFile | null,
-      hideWs: boolean,
-      force: boolean
-    ) => {
-      const seq = ++diffSeqRef.current;
-      if (!repoPath || !hash || !file) {
-        setDiff(null);
-        setDiffError("");
-        setDiffLoading(false);
-        return;
-      }
+  const loadWorkingDiff = async (
+    repoPath: string,
+    file: ChangedFile | null,
+    hideWs: boolean,
+    force: boolean
+  ) => {
+    const seq = ++diffSeq;
+    if (!repoPath || !file) {
+      batch(() => {
+        diff.set(null);
+        diffError.set("");
+        diffLoading.set(false);
+      });
+      return;
+    }
 
-      const cacheKey = commitDiffKey(
+    batch(() => {
+      diffLoading.set(true);
+      diffError.set("");
+    });
+    try {
+      const res = await GitService.GetWorkingFileDiff(
+        repoPath,
+        file.path,
+        file.oldPath ?? "",
+        file.status,
+        hideWs,
+        force
+      );
+      if (seq !== diffSeq) return;
+      diff.set(res);
+    } catch (err) {
+      if (seq !== diffSeq) return;
+      batch(() => {
+        diff.set(null);
+        diffError.set(formatError(err));
+      });
+    } finally {
+      if (seq === diffSeq) {
+        diffLoading.set(false);
+      }
+    }
+  };
+
+  const loadCommitDiff = async (
+    repoPath: string,
+    hash: string,
+    file: CommitFile | null,
+    hideWs: boolean,
+    force: boolean
+  ) => {
+    const seq = ++diffSeq;
+    if (!repoPath || !hash || !file) {
+      batch(() => {
+        diff.set(null);
+        diffError.set("");
+        diffLoading.set(false);
+      });
+      return;
+    }
+
+    const cacheKey = commitDiffKey(
+      repoPath,
+      hash,
+      file.path,
+      file.oldPath ?? "",
+      hideWs,
+      force
+    );
+    const cached = commitFileDiffCache.get(cacheKey);
+    if (cached) {
+      if (seq !== diffSeq) return;
+      batch(() => {
+        diff.set(cached);
+        diffError.set("");
+        diffLoading.set(false);
+      });
+      return;
+    }
+
+    batch(() => {
+      diffLoading.set(true);
+      diffError.set("");
+    });
+    try {
+      const res = await GitService.GetCommitFileDiff(
         repoPath,
         hash,
         file.path,
@@ -295,233 +339,233 @@ export function App() {
         hideWs,
         force
       );
-      const cached = commitFileDiffCache.get(cacheKey);
-      if (cached) {
-        if (seq !== diffSeqRef.current) return;
-        setDiff(cached);
-        setDiffError("");
-        setDiffLoading(false);
-        return;
+      if (seq !== diffSeq) return;
+      commitFileDiffCache.set(cacheKey, res);
+      diff.set(res);
+    } catch (err) {
+      if (seq !== diffSeq) return;
+      batch(() => {
+        diff.set(null);
+        diffError.set(formatError(err));
+      });
+    } finally {
+      if (seq === diffSeq) {
+        diffLoading.set(false);
       }
+    }
+  };
 
-      setDiffLoading(true);
-      setDiffError("");
-      try {
-        const res = await GitService.GetCommitFileDiff(
-          repoPath,
-          hash,
-          file.path,
-          file.oldPath ?? "",
-          hideWs,
-          force
-        );
-        if (seq !== diffSeqRef.current) return;
-        commitFileDiffCache.set(cacheKey, res);
-        setDiff(res);
-      } catch (err) {
-        if (seq !== diffSeqRef.current) return;
-        setDiff(null);
-        setDiffError(formatError(err));
-      } finally {
-        if (seq === diffSeqRef.current) {
-          setDiffLoading(false);
-        }
+  const loadCommitDetail = async (
+    repoPath: string,
+    hash: string,
+    preferredFileKey?: string
+  ) => {
+    const seq = ++detailSeq;
+    if (!repoPath || !hash) {
+      batch(() => {
+        commitDetail.set(null);
+        selectedCommitFile.set(null);
+        detailError.set("");
+        detailLoading.set(false);
+      });
+      return;
+    }
+
+    const detailCacheKey = commitDetailKey(repoPath, hash);
+    const cachedDetail = commitDetailCache.get(detailCacheKey);
+    if (cachedDetail) {
+      if (seq !== detailSeq) return;
+      const cachedFiles = cachedDetail.files ?? [];
+      prewarmHighlighter(cachedFiles.map((f) => f.path));
+      const cachedMatch =
+        (preferredFileKey &&
+          cachedFiles.find((f) => commitFileKey(f) === preferredFileKey)) ||
+        cachedFiles[0] ||
+        null;
+      batch(() => {
+        commitDetail.set(cachedDetail);
+        selectedCommitFile.set(cachedMatch);
+        detailError.set("");
+        detailLoading.set(false);
+        forceLoadDiff.set(false);
+      });
+      return;
+    }
+
+    batch(() => {
+      detailLoading.set(true);
+      detailError.set("");
+    });
+    try {
+      const detail = await GitService.GetCommitDetail(repoPath, hash);
+      if (seq !== detailSeq) return;
+      commitDetailCache.set(detailCacheKey, detail);
+      const files = detail.files ?? [];
+      prewarmHighlighter(files.map((f) => f.path));
+      const match =
+        (preferredFileKey &&
+          files.find((f) => commitFileKey(f) === preferredFileKey)) ||
+        files[0] ||
+        null;
+      batch(() => {
+        commitDetail.set(detail);
+        selectedCommitFile.set(match);
+        forceLoadDiff.set(false);
+      });
+    } catch (err) {
+      if (seq !== detailSeq) return;
+      batch(() => {
+        commitDetail.set(null);
+        selectedCommitFile.set(null);
+        detailError.set(formatError(err));
+      });
+    } finally {
+      if (seq === detailSeq) {
+        detailLoading.set(false);
       }
-    },
-    []
-  );
+    }
+  };
 
-  const loadCommitDetail = useCallback(
-    async (repoPath: string, hash: string, preferredFileKey?: string) => {
-      const seq = ++detailSeqRef.current;
-      if (!repoPath || !hash) {
-        setCommitDetail(null);
-        setSelectedCommitFile(null);
-        setDetailError("");
-        setDetailLoading(false);
-        return;
+  const loadCommitsList = async (
+    repoPath: string,
+    query: string,
+    preserveSelection: boolean,
+    incomingHashes?: Set<string>
+  ) => {
+    const seq = ++commitsSeq;
+    if (!repoPath) return "";
+    const commitList = await GitService.GetCommits(
+      repoPath,
+      0,
+      COMMIT_PAGE_SIZE,
+      query
+    );
+    if (seq !== commitsSeq) return "";
+
+    const safeCommits = commitList ?? [];
+    const curHash = selectedCommitHash.peek();
+    const hasCur =
+      Boolean(curHash) &&
+      (safeCommits.some((c) => c.hash === curHash) ||
+        Boolean(incomingHashes?.has(curHash)));
+    const nextHash =
+      preserveSelection && hasCur ? curHash : (safeCommits[0]?.hash ?? "");
+    batch(() => {
+      commits.set(safeCommits);
+      hasMoreCommits.set(safeCommits.length === COMMIT_PAGE_SIZE);
+      selectedCommitHash.set(nextHash);
+    });
+    return nextHash;
+  };
+
+  const loadSecondaryRepoData = async (
+    repoPath: string,
+    info: RepoInfo,
+    query: string,
+    preserveSelection: boolean,
+    seq: number
+  ) => {
+    lastLoadedCommitFilter = query;
+    const shouldFetchIncoming = (info.sync?.behind ?? 0) > 0;
+    if (!shouldFetchIncoming) {
+      incomingCommits.set([]);
+    }
+
+    const [branches, incoming, commitList] = await Promise.all([
+      GitService.ListBranches(repoPath),
+      shouldFetchIncoming
+        ? GitService.GetIncomingCommits(repoPath)
+        : Promise.resolve([]),
+      GitService.GetCommits(repoPath, 0, COMMIT_PAGE_SIZE, query),
+    ]);
+    if (seq !== repoSeq) return "";
+
+    const safeIncoming = incoming ?? [];
+    const safeCommits = commitList ?? [];
+    const incomingSet = new Set(safeIncoming.map((c) => c.hash));
+
+    const cSeq = ++commitsSeq;
+    const pendingHash = pendingCommitHash;
+    if (pendingHash) {
+      pendingCommitHash = "";
+    }
+    const curHash = selectedCommitHash.peek();
+    const keepCurHash =
+      preserveSelection &&
+      Boolean(curHash) &&
+      (safeCommits.some((c) => c.hash === curHash) || incomingSet.has(curHash));
+    const nextHash = pendingHash
+      ? pendingHash
+      : keepCurHash
+        ? curHash
+        : (safeCommits[0]?.hash ?? safeIncoming[0]?.hash ?? "");
+
+    batch(() => {
+      if (cSeq === commitsSeq) {
+        commits.set(safeCommits);
+        hasMoreCommits.set(safeCommits.length === COMMIT_PAGE_SIZE);
       }
+      branchList.set(branches ?? null);
+      incomingCommits.set(safeIncoming);
+      selectedCommitHash.set(nextHash);
+    });
+    return nextHash;
+  };
 
-      const detailCacheKey = commitDetailKey(repoPath, hash);
-      const cachedDetail = commitDetailCache.get(detailCacheKey);
-      if (cachedDetail) {
-        if (seq !== detailSeqRef.current) return;
-        setCommitDetail(cachedDetail);
-        const cachedFiles = cachedDetail.files ?? [];
-        prewarmHighlighter(cachedFiles.map((f) => f.path));
-        const cachedMatch =
-          (preferredFileKey &&
-            cachedFiles.find((f) => commitFileKey(f) === preferredFileKey)) ||
-          cachedFiles[0] ||
-          null;
-        setSelectedCommitFile(cachedMatch);
-        setDetailError("");
-        setDetailLoading(false);
-        setForceLoadDiff(false);
-        return;
-      }
+  const loadRepositoryData = async (
+    repoPath: string,
+    query: string,
+    preserveSelection: boolean
+  ) => {
+    const seq = ++repoSeq;
+    if (!repoPath) {
+      lastLoadedCommitFilter = null;
+      batch(() => {
+        repoInfo.set(null);
+        branchList.set(null);
+        changes.set([]);
+        selectedChange.set(null);
+        uncheckedKeys.set(new Set());
+        commits.set([]);
+        incomingCommits.set([]);
+        selectedCommitHash.set("");
+        commitDetail.set(null);
+        selectedCommitFile.set(null);
+        diff.set(null);
+      });
+      return null;
+    }
 
-      setDetailLoading(true);
-      setDetailError("");
-      try {
-        const detail = await GitService.GetCommitDetail(repoPath, hash);
-        if (seq !== detailSeqRef.current) return;
-        commitDetailCache.set(detailCacheKey, detail);
-        setCommitDetail(detail);
-        const files = detail.files ?? [];
-        prewarmHighlighter(files.map((f) => f.path));
-        const match =
-          (preferredFileKey &&
-            files.find((f) => commitFileKey(f) === preferredFileKey)) ||
-          files[0] ||
-          null;
-        setSelectedCommitFile(match);
-        setForceLoadDiff(false);
-      } catch (err) {
-        if (seq !== detailSeqRef.current) return;
-        setCommitDetail(null);
-        setSelectedCommitFile(null);
-        setDetailError(formatError(err));
-      } finally {
-        if (seq === detailSeqRef.current) {
-          setDetailLoading(false);
-        }
-      }
-    },
-    []
-  );
+    lastRefreshMs = Date.now();
+    batch(() => {
+      isRefreshing.set(true);
+      appError.set("");
+    });
+    try {
+      const snap = await GitService.GetRepoSnapshot(repoPath);
+      if (seq !== repoSeq) return null;
 
-  const loadCommitsList = useCallback(
-    async (
-      repoPath: string,
-      query: string,
-      preserveSelection: boolean,
-      incomingHashes?: Set<string>
-    ) => {
-      const seq = ++commitsSeqRef.current;
-      if (!repoPath) return "";
-      const commitList = await GitService.GetCommits(
-        repoPath,
-        0,
-        COMMIT_PAGE_SIZE,
-        query
-      );
-      if (seq !== commitsSeqRef.current) return "";
+      const info = snap.info;
+      const safeChanges = snap.changes ?? [];
+      prewarmHighlighter(safeChanges.map((c) => c.path));
+      lastRefreshMs = Date.now();
 
-      const safeCommits = commitList ?? [];
-      setCommits(safeCommits);
-      setHasMoreCommits(safeCommits.length === COMMIT_PAGE_SIZE);
+      const currentKeys = new Set(safeChanges.map(changeFileKey));
+      const curChange = selectedChange.peek();
+      const nextChange =
+        preserveSelection && curChange
+          ? (safeChanges.find(
+              (f) => changeFileKey(f) === changeFileKey(curChange)
+            ) ??
+            safeChanges[0] ??
+            null)
+          : (safeChanges[0] ?? null);
 
-      const curHash = selectedCommitHashRef.current;
-      const hasCur =
-        Boolean(curHash) &&
-        (safeCommits.some((c) => c.hash === curHash) ||
-          Boolean(incomingHashes?.has(curHash)));
-      const nextHash =
-        preserveSelection && hasCur ? curHash : (safeCommits[0]?.hash ?? "");
-      setSelectedCommitHash(nextHash);
-      return nextHash;
-    },
-    []
-  );
-
-  const loadSecondaryRepoData = useCallback(
-    async (
-      repoPath: string,
-      info: RepoInfo,
-      query: string,
-      preserveSelection: boolean,
-      seq: number
-    ) => {
-      lastLoadedCommitFilterRef.current = query;
-      const shouldFetchIncoming = (info.sync?.behind ?? 0) > 0;
-      if (!shouldFetchIncoming) {
-        setIncomingCommits([]);
-      }
-
-      const [branches, incoming, commitList] = await Promise.all([
-        GitService.ListBranches(repoPath),
-        shouldFetchIncoming
-          ? GitService.GetIncomingCommits(repoPath)
-          : Promise.resolve([]),
-        GitService.GetCommits(repoPath, 0, COMMIT_PAGE_SIZE, query),
-      ]);
-      if (seq !== repoSeqRef.current) return "";
-
-      const safeIncoming = incoming ?? [];
-      const safeCommits = commitList ?? [];
-      const incomingSet = new Set(safeIncoming.map((c) => c.hash));
-
-      // Synchronize commit list state with monotonic guard.
-      const cSeq = ++commitsSeqRef.current;
-      if (cSeq === commitsSeqRef.current) {
-        setCommits(safeCommits);
-        setHasMoreCommits(safeCommits.length === COMMIT_PAGE_SIZE);
-      }
-
-      setBranchList(branches ?? null);
-      setIncomingCommits(safeIncoming);
-
-      const pendingHash = pendingCommitHashRef.current;
-      if (pendingHash) {
-        pendingCommitHashRef.current = "";
-      }
-      const curHash = selectedCommitHashRef.current;
-      const keepCurHash =
-        preserveSelection &&
-        Boolean(curHash) &&
-        (safeCommits.some((c) => c.hash === curHash) ||
-          incomingSet.has(curHash));
-      const nextHash = pendingHash
-        ? pendingHash
-        : keepCurHash
-          ? curHash
-          : (safeCommits[0]?.hash ?? safeIncoming[0]?.hash ?? "");
-      setSelectedCommitHash(nextHash);
-      return nextHash;
-    },
-    []
-  );
-
-  const loadRepositoryData = useCallback(
-    async (repoPath: string, query: string, preserveSelection: boolean) => {
-      const seq = ++repoSeqRef.current;
-      if (!repoPath) {
-        setRepoInfo(null);
-        setBranchList(null);
-        setChanges([]);
-        setSelectedChange(null);
-        setUncheckedKeys(new Set());
-        setCommits([]);
-        setIncomingCommits([]);
-        setSelectedCommitHash("");
-        setCommitDetail(null);
-        setSelectedCommitFile(null);
-        setDiff(null);
-        lastLoadedCommitFilterRef.current = null;
-        return null;
-      }
-
-      lastRefreshMsRef.current = Date.now();
-      isRefreshingRef.current = true;
-      setIsRefreshing(true);
-      setAppError("");
-      try {
-        const snap = await GitService.GetRepoSnapshot(repoPath);
-        if (seq !== repoSeqRef.current) return null;
-
-        const info = snap.info;
-        const safeChanges = snap.changes ?? [];
-
-        setRepoInfo(info);
-        setChanges(safeChanges);
-        prewarmHighlighter(safeChanges.map((c) => c.path));
-        setLastRefreshedAt(new Date());
-        lastRefreshMsRef.current = Date.now();
-
-        // Prune uncheckedKeys for files that are no longer changed.
-        const currentKeys = new Set(safeChanges.map(changeFileKey));
-        setUncheckedKeys((prev) => {
+      batch(() => {
+        repoInfo.set(info);
+        changes.set(safeChanges);
+        lastRefreshedAt.set(new Date());
+        uncheckedKeys.update((prev) => {
           if (prev.size === 0) return prev;
           const next = new Set<string>();
           for (const k of prev) {
@@ -529,324 +573,305 @@ export function App() {
           }
           return next.size === prev.size ? prev : next;
         });
+        selectedChange.set(nextChange);
+      });
 
-        const curChange = selectedChangeRef.current;
-        const nextChange =
-          preserveSelection && curChange
-            ? (safeChanges.find(
-                (f) => changeFileKey(f) === changeFileKey(curChange)
-              ) ??
-              safeChanges[0] ??
-              null)
-            : (safeChanges[0] ?? null);
-        setSelectedChange(nextChange);
-
-        const secondaryPromise = loadSecondaryRepoData(
-          repoPath,
-          info,
-          query,
-          preserveSelection,
-          seq
-        ).catch((err) => {
-          if (seq === repoSeqRef.current) {
-            setAppError(formatError(err));
-          }
-          return "";
-        });
-
-        let nextHash = "";
-        if (activeTabRef.current === "history") {
-          nextHash = await secondaryPromise;
-          if (seq !== repoSeqRef.current) return null;
+      const secondaryPromise = loadSecondaryRepoData(
+        repoPath,
+        info,
+        query,
+        preserveSelection,
+        seq
+      ).catch((err) => {
+        if (seq === repoSeq) {
+          appError.set(formatError(err));
         }
+        return "";
+      });
 
-        return { nextChange, nextHash };
-      } catch (err) {
-        if (seq !== repoSeqRef.current) return null;
-        setAppError(formatError(err));
-        return null;
-      } finally {
-        if (seq === repoSeqRef.current) {
-          isRefreshingRef.current = false;
-          setIsRefreshing(false);
-        }
+      let nextHash = "";
+      if (activeTab.peek() === "history") {
+        nextHash = await secondaryPromise;
+        if (seq !== repoSeq) return null;
       }
-    },
-    [loadSecondaryRepoData]
-  );
+
+      return { nextChange, nextHash };
+    } catch (err) {
+      if (seq !== repoSeq) return null;
+      appError.set(formatError(err));
+      return null;
+    } finally {
+      if (seq === repoSeq) {
+        isRefreshing.set(false);
+      }
+    }
+  };
 
   // Initial startup load using Go-prewarmed snapshot (single IPC round-trip).
-  useEffect(() => {
-    GitService.GetStartupSnapshot()
-      .then((snap) => {
-        const cfg = snap.config;
-        const savedViewMode: DiffViewMode =
-          cfg.diffViewMode === "split" ? "split" : "unified";
-        const savedIgnoreWhitespace = Boolean(cfg.ignoreWhitespace);
-        viewModeRef.current = savedViewMode;
-        ignoreWhitespaceRef.current = savedIgnoreWhitespace;
-        setViewMode(savedViewMode);
-        setIgnoreWhitespace(savedIgnoreWhitespace);
+  GitService.GetStartupSnapshot()
+    .then((snap) => {
+      if (ctx.signal.aborted) return;
+      const cfg = snap.config;
+      const savedViewMode: DiffViewMode =
+        cfg.diffViewMode === "split" ? "split" : "unified";
+      const savedIgnoreWhitespace = Boolean(cfg.ignoreWhitespace);
 
-        const repoList = cfg.repos ?? [];
-        setRepos(repoList);
-        const initialPath =
-          snap.activeRepo ||
-          cfg.activeRepo ||
-          (repoList.length > 0 ? repoList[0].path : "");
+      const repoList = cfg.repos ?? [];
+      const initialPath =
+        snap.activeRepo ||
+        cfg.activeRepo ||
+        (repoList.length > 0 ? repoList[0].path : "");
 
-        if (snap.error) {
-          setAppError(snap.error);
-        }
+      if (initialPath && snap.repoInfo) {
+        const seq = ++repoSeq;
+        const safeChanges = snap.changes ?? [];
+        const firstChange = safeChanges[0] ?? null;
 
-        if (initialPath && snap.repoInfo) {
-          const seq = ++repoSeqRef.current;
-          const safeChanges = snap.changes ?? [];
-          const firstChange = safeChanges[0] ?? null;
+        skipNextRepoLoadPath = initialPath;
+        lastLoadedCommitFilter = "";
+        lastRefreshMs = Date.now();
+        prewarmHighlighter(safeChanges.map((c) => c.path));
 
-          skipNextRepoLoadPathRef.current = initialPath;
-          lastLoadedCommitFilterRef.current = "";
-          lastRefreshMsRef.current = Date.now();
-
-          setRepoInfo(snap.repoInfo);
-          setChanges(safeChanges);
-          prewarmHighlighter(safeChanges.map((c) => c.path));
-          setSelectedChange(firstChange);
-          setLastRefreshedAt(new Date());
+        batch(() => {
+          viewMode.set(savedViewMode);
+          ignoreWhitespace.set(savedIgnoreWhitespace);
+          repos.set(repoList);
+          if (snap.error) appError.set(snap.error);
+          repoInfo.set(snap.repoInfo!);
+          changes.set(safeChanges);
+          selectedChange.set(firstChange);
+          lastRefreshedAt.set(new Date());
 
           if (snap.firstDiff && snap.firstDiffKey && firstChange) {
             const wsFlag = savedIgnoreWhitespace ? "w" : "";
-            skipNextDiffKeyRef.current = `${initialPath}\0${snap.firstDiffKey}\0${wsFlag}\0`;
-            setDiff(snap.firstDiff);
-            setDiffError("");
-            setDiffLoading(false);
+            skipNextDiffKey = `${initialPath}\0${snap.firstDiffKey}\0${wsFlag}\0`;
+            diff.set(snap.firstDiff);
+            diffError.set("");
+            diffLoading.set(false);
           }
 
-          setActiveRepoPath(initialPath);
+          activeRepoPath.set(initialPath);
+        });
 
-          // Load branches, commits, and (when behind > 0) incoming commits in background.
-          loadSecondaryRepoData(
-            initialPath,
-            snap.repoInfo,
-            "",
-            false,
-            seq
-          ).catch((err) => {
-            if (seq === repoSeqRef.current) {
-              setAppError(formatError(err));
+        loadSecondaryRepoData(initialPath, snap.repoInfo, "", false, seq).catch(
+          (err) => {
+            if (seq === repoSeq) {
+              appError.set(formatError(err));
             }
-          });
-        } else {
-          prewarmHighlighter([]);
-          setActiveRepoPath(initialPath);
-        }
+          }
+        );
+      } else {
+        prewarmHighlighter([]);
+        batch(() => {
+          viewMode.set(savedViewMode);
+          ignoreWhitespace.set(savedIgnoreWhitespace);
+          repos.set(repoList);
+          if (snap.error) appError.set(snap.error);
+          activeRepoPath.set(initialPath);
+        });
+      }
 
-        if (typeof performance !== "undefined" && performance.mark) {
-          performance.mark("gitnap:startup-hydrated");
-        }
-      })
-      .catch((err) => {
-        setAppError(formatError(err));
-      });
-  }, [loadSecondaryRepoData]);
+      if (typeof performance !== "undefined" && performance.mark) {
+        performance.mark("gitnap:startup-hydrated");
+      }
+    })
+    .catch((err) => {
+      if (ctx.signal.aborted) return;
+      appError.set(formatError(err));
+    });
 
   // Load repository when activeRepoPath changes.
-  useEffect(() => {
-    if (!activeRepoPath) return;
-    if (skipNextRepoLoadPathRef.current === activeRepoPath) {
-      skipNextRepoLoadPathRef.current = "";
-      return;
-    }
-    loadRepositoryData(activeRepoPath, "", false);
-  }, [activeRepoPath, loadRepositoryData]);
-
-  // Reload commit list only when debouncedCommitFilter actually changes from what was loaded.
-  useEffect(() => {
-    if (!activeRepoPath) return;
-    if (debouncedCommitFilter === lastLoadedCommitFilterRef.current) return;
-    lastLoadedCommitFilterRef.current = debouncedCommitFilter;
-    loadCommitsList(activeRepoPath, debouncedCommitFilter, false).catch((err) => {
-      setAppError(formatError(err));
-    });
-  }, [activeRepoPath, debouncedCommitFilter, loadCommitsList]);
-
-  // Fetch commit detail only when the History tab is active.
-  useEffect(() => {
-    if (activeTab !== "history") return;
-    if (!activeRepoPath || !selectedCommitHash) {
-      setCommitDetail(null);
-      setSelectedCommitFile(null);
-      return;
-    }
-    loadCommitDetail(activeRepoPath, selectedCommitHash);
-  }, [activeRepoPath, activeTab, selectedCommitHash, loadCommitDetail]);
-
-  // Fetch diff whenever active tab, selected file, whitespace option, or forceLoad changes.
-  // The commitDetail.hash guard kills the wasted GetCommitFileDiff that would
-  // otherwise fire with the new hash + the previous commit's file while the
-  // new commit detail is still loading.
-  const loadedCommitHash = commitDetail?.hash;
-  useEffect(() => {
-    if (!activeRepoPath) return;
-    if (activeTab === "changes") {
-      if (selectedChange) {
-        const key = `${activeRepoPath}\0${changeFileKey(selectedChange)}\0${ignoreWhitespace ? "w" : ""}\0${forceLoadDiff ? "force" : ""}`;
-        if (skipNextDiffKeyRef.current === key) {
-          skipNextDiffKeyRef.current = "";
-          return;
-        }
-      }
-      loadWorkingDiff(
-        activeRepoPath,
-        selectedChange,
-        ignoreWhitespace,
-        forceLoadDiff
-      );
-    } else {
-      if (!loadedCommitHash || loadedCommitHash !== selectedCommitHash) {
+  ctx.watch(
+    activeRepoPath,
+    (repoPath) => {
+      if (!repoPath) return;
+      if (skipNextRepoLoadPath === repoPath) {
+        skipNextRepoLoadPath = "";
         return;
       }
-      loadCommitDiff(
-        activeRepoPath,
-        selectedCommitHash,
-        selectedCommitFile,
-        ignoreWhitespace,
-        forceLoadDiff
-      );
-    }
-  }, [
-    activeRepoPath,
-    activeTab,
-    selectedChange,
-    selectedCommitHash,
-    selectedCommitFile,
-    loadedCommitHash,
-    ignoreWhitespace,
-    forceLoadDiff,
-    loadWorkingDiff,
-    loadCommitDiff,
-  ]);
+      void loadRepositoryData(repoPath, "", false);
+    },
+    { immediate: false }
+  );
 
-  const handleRefresh = useCallback(async () => {
-    if (activityOpen) {
-      setActivityRefreshToken((n) => n + 1);
-      if (!activeRepoPath) return;
+  // Reload commit list only when debouncedCommitFilter actually changes.
+  ctx.watch(
+    () => ({ repo: activeRepoPath.get(), q: debouncedCommitFilter.get() }),
+    ({ repo, q }) => {
+      if (!repo) return;
+      if (q === lastLoadedCommitFilter) return;
+      lastLoadedCommitFilter = q;
+      loadCommitsList(repo, q, false).catch((err) => {
+        appError.set(formatError(err));
+      });
+    },
+    { immediate: false }
+  );
+
+  // Fetch commit detail only when the History tab is active.
+  ctx.watch(
+    () => ({
+      repo: activeRepoPath.get(),
+      tab: activeTab.get(),
+      hash: selectedCommitHash.get(),
+    }),
+    ({ repo, tab, hash }) => {
+      if (tab !== "history") return;
+      if (!repo || !hash) {
+        batch(() => {
+          commitDetail.set(null);
+          selectedCommitFile.set(null);
+        });
+        return;
+      }
+      void loadCommitDetail(repo, hash);
+    },
+    { immediate: false }
+  );
+
+  // Fetch diff whenever active tab, selected file, whitespace option, or forceLoad changes.
+  ctx.watch(
+    () => ({
+      repo: activeRepoPath.get(),
+      tab: activeTab.get(),
+      selChange: selectedChange.get(),
+      selHash: selectedCommitHash.get(),
+      selCommitFile: selectedCommitFile.get(),
+      loadedHash: commitDetail.get()?.hash,
+      hideWs: ignoreWhitespace.get(),
+      force: forceLoadDiff.get(),
+    }),
+    ({ repo, tab, selChange, selHash, selCommitFile, loadedHash, hideWs, force }) => {
+      if (!repo) return;
+      if (tab === "changes") {
+        if (selChange) {
+          const key = `${repo}\0${changeFileKey(selChange)}\0${hideWs ? "w" : ""}\0${force ? "force" : ""}`;
+          if (skipNextDiffKey === key) {
+            skipNextDiffKey = "";
+            return;
+          }
+        }
+        void loadWorkingDiff(repo, selChange, hideWs, force);
+      } else {
+        if (!loadedHash || loadedHash !== selHash) {
+          return;
+        }
+        void loadCommitDiff(repo, selHash, selCommitFile, hideWs, force);
+      }
+    },
+    { immediate: false }
+  );
+
+  const handleRefresh = async () => {
+    if (activityOpen.peek()) {
+      activityRefreshToken.update((n) => n + 1);
+      if (!activeRepoPath.peek()) return;
     }
-    if (!activeRepoPath) return;
+    const repoPath = activeRepoPath.peek();
+    if (!repoPath) return;
     const result = await loadRepositoryData(
-      activeRepoPath,
-      debouncedCommitFilter,
+      repoPath,
+      debouncedCommitFilter.peek(),
       true
     );
     if (!result) return;
 
-    if (activeTab === "changes") {
+    if (activeTab.peek() === "changes") {
       await loadWorkingDiff(
-        activeRepoPath,
+        repoPath,
         result.nextChange,
-        ignoreWhitespace,
-        forceLoadDiff
+        ignoreWhitespace.peek(),
+        forceLoadDiff.peek()
       );
     } else if (result.nextHash) {
-      const curFile = selectedCommitFileRef.current;
+      const curFile = selectedCommitFile.peek();
       await loadCommitDetail(
-        activeRepoPath,
+        repoPath,
         result.nextHash,
         curFile ? commitFileKey(curFile) : undefined
       );
     }
-  }, [
-    activityOpen,
-    activeRepoPath,
-    debouncedCommitFilter,
-    activeTab,
-    ignoreWhitespace,
-    forceLoadDiff,
-    loadRepositoryData,
-    loadWorkingDiff,
-    loadCommitDetail,
-  ]);
+  };
 
-  // Auto-refresh on window focus (throttled to avoid double-triggering after startup/dialogs).
-  useEffect(() => {
-    const onFocus = () => {
-      if (!activeRepoPath || addModalOpen || branchToDelete !== null || isRefreshingRef.current) return;
-      if (Date.now() - lastRefreshMsRef.current < 2000) return;
-      handleRefresh();
-    };
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [activeRepoPath, addModalOpen, branchToDelete, handleRefresh]);
+  // Auto-refresh on window focus
+  const onWindowFocus = () => {
+    if (
+      !activeRepoPath.peek() ||
+      addModalOpen.peek() ||
+      branchToDelete.peek() !== null ||
+      isRefreshing.peek()
+    ) {
+      return;
+    }
+    if (Date.now() - lastRefreshMs < 2000) return;
+    void handleRefresh();
+  };
+  window.addEventListener("focus", onWindowFocus);
+  ctx.defer(() => window.removeEventListener("focus", onWindowFocus));
 
-  // Cmd+R / Ctrl+R refreshes Git data instead of reloading the webview.
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "r") {
-        e.preventDefault();
-        handleRefresh();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleRefresh]);
+  // Cmd+R / Ctrl+R refreshes Git data instead of reloading the webview
+  const onWindowKeyDown = (e: KeyboardEvent) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "r") {
+      e.preventDefault();
+      void handleRefresh();
+    }
+  };
+  window.addEventListener("keydown", onWindowKeyDown);
+  ctx.defer(() => window.removeEventListener("keydown", onWindowKeyDown));
 
-  const handleSwitchBranch = useCallback(
-    async (branch: string) => {
-      if (!activeRepoPath) return;
-      setAppError("");
-      try {
-        const info = await GitService.SwitchBranch(activeRepoPath, branch);
-        setRepoInfo(info);
-        await loadRepositoryData(activeRepoPath, debouncedCommitFilter, false);
-      } catch (err) {
-        setAppError(formatError(err));
-      }
-    },
-    [activeRepoPath, debouncedCommitFilter, loadRepositoryData]
-  );
+  const handleSwitchBranch = async (branch: string) => {
+    const repoPath = activeRepoPath.peek();
+    if (!repoPath) return;
+    appError.set("");
+    try {
+      const info = await GitService.SwitchBranch(repoPath, branch);
+      repoInfo.set(info);
+      await loadRepositoryData(repoPath, debouncedCommitFilter.peek(), false);
+    } catch (err) {
+      appError.set(formatError(err));
+    }
+  };
 
-  const handleConfirmDeleteBranch = useCallback(
-    async (branchName: string, force: boolean) => {
-      if (!activeRepoPath) return;
-      await GitService.DeleteBranch(activeRepoPath, branchName, force);
-      await loadRepositoryData(activeRepoPath, debouncedCommitFilter, true);
-    },
-    [activeRepoPath, debouncedCommitFilter, loadRepositoryData]
-  );
+  const handleConfirmDeleteBranch = async (
+    branchName: string,
+    force: boolean
+  ) => {
+    const repoPath = activeRepoPath.peek();
+    if (!repoPath) return;
+    await GitService.DeleteBranch(repoPath, branchName, force);
+    await loadRepositoryData(repoPath, debouncedCommitFilter.peek(), true);
+  };
 
-  const runSyncAction = useCallback(
-    async (action: Exclude<SyncAction, null>, fn: (path: string) => Promise<RepoInfo>) => {
-      if (!activeRepoPath || syncAction !== null) return;
-      setSyncAction(action);
-      setAppError("");
-      try {
-        const info = await fn(activeRepoPath);
-        setRepoInfo(info);
-        await loadRepositoryData(activeRepoPath, debouncedCommitFilter, true);
-      } catch (err) {
-        setAppError(formatError(err));
-      } finally {
-        setSyncAction(null);
-      }
-    },
-    [activeRepoPath, syncAction, debouncedCommitFilter, loadRepositoryData]
-  );
+  const runSyncAction = async (
+    action: Exclude<SyncAction, null>,
+    fn: (path: string) => Promise<RepoInfo>
+  ) => {
+    const repoPath = activeRepoPath.peek();
+    if (!repoPath || syncAction.peek() !== null) return;
+    batch(() => {
+      syncAction.set(action);
+      appError.set("");
+    });
+    try {
+      const info = await fn(repoPath);
+      repoInfo.set(info);
+      await loadRepositoryData(repoPath, debouncedCommitFilter.peek(), true);
+    } catch (err) {
+      appError.set(formatError(err));
+    } finally {
+      syncAction.set(null);
+    }
+  };
 
-  const handleFetch = useCallback(
-    () => runSyncAction("fetch", (p) => GitService.FetchRemote(p)),
-    [runSyncAction]
-  );
-  const handlePull = useCallback(
-    () => runSyncAction("pull", (p) => GitService.PullBranch(p)),
-    [runSyncAction]
-  );
-  const handlePush = useCallback(
-    () => runSyncAction("push", (p) => GitService.PushBranch(p)),
-    [runSyncAction]
-  );
+  const handleFetch = () =>
+    void runSyncAction("fetch", (p) => GitService.FetchRemote(p));
+  const handlePull = () =>
+    void runSyncAction("pull", (p) => GitService.PullBranch(p));
+  const handlePush = () =>
+    void runSyncAction("push", (p) => GitService.PushBranch(p));
 
-  const handleToggleFileCheck = useCallback((key: string) => {
-    setUncheckedKeys((prev) => {
+  const handleToggleFileCheck = (key: string) => {
+    uncheckedKeys.update((prev) => {
       const next = new Set(prev);
       if (next.has(key)) {
         next.delete(key);
@@ -855,171 +880,212 @@ export function App() {
       }
       return next;
     });
-  }, []);
+  };
 
-  const handleToggleAllCheck = useCallback(() => {
-    setUncheckedKeys((prev) => {
-      const allSelected = changes.every((f) => !prev.has(changeFileKey(f)));
+  const handleToggleAllCheck = () => {
+    const list = changes.peek();
+    uncheckedKeys.update((prev) => {
+      const allSelected = list.every((f) => !prev.has(changeFileKey(f)));
       if (allSelected) {
-        return new Set(changes.map(changeFileKey));
+        return new Set(list.map(changeFileKey));
       }
       return new Set();
     });
-  }, [changes]);
+  };
 
-  const handleCommit = useCallback(async () => {
-    if (!activeRepoPath || isCommitting) return;
+  const handleCommit = async () => {
+    const repoPath = activeRepoPath.peek();
+    if (!repoPath || isCommitting.peek()) return;
+    const unchecked = uncheckedKeys.peek();
     const selectedPaths = changes
-      .filter((f) => !uncheckedKeys.has(changeFileKey(f)))
+      .peek()
+      .filter((f) => !unchecked.has(changeFileKey(f)))
       .map((f) => f.path);
-    if (selectedPaths.length === 0 || !commitSummary.trim()) return;
+    const summary = commitSummary.peek();
+    const description = commitDescription.peek();
+    if (selectedPaths.length === 0 || !summary.trim()) return;
 
-    setIsCommitting(true);
-    setAppError("");
+    batch(() => {
+      isCommitting.set(true);
+      appError.set("");
+    });
     try {
       const info = await GitService.CommitChanges(
-        activeRepoPath,
-        commitSummary,
-        commitDescription,
+        repoPath,
+        summary,
+        description,
         selectedPaths
       );
-      setRepoInfo(info);
-      setCommitSummary("");
-      setCommitDescription("");
-      setUncheckedKeys(new Set());
-      const res = await loadRepositoryData(activeRepoPath, debouncedCommitFilter, false);
-      if (res && activeTab === "changes") {
+      batch(() => {
+        repoInfo.set(info);
+        commitSummary.set("");
+        commitDescription.set("");
+        uncheckedKeys.set(new Set());
+      });
+      const res = await loadRepositoryData(
+        repoPath,
+        debouncedCommitFilter.peek(),
+        false
+      );
+      if (res && activeTab.peek() === "changes") {
         await loadWorkingDiff(
-          activeRepoPath,
+          repoPath,
           res.nextChange,
-          ignoreWhitespace,
+          ignoreWhitespace.peek(),
           false
         );
       }
     } catch (err) {
-      setAppError(formatError(err));
+      appError.set(formatError(err));
     } finally {
-      setIsCommitting(false);
+      isCommitting.set(false);
     }
-  }, [
-    activeRepoPath,
-    isCommitting,
-    changes,
-    uncheckedKeys,
-    commitSummary,
-    commitDescription,
-    debouncedCommitFilter,
-    activeTab,
-    ignoreWhitespace,
-    loadRepositoryData,
-    loadWorkingDiff,
-  ]);
+  };
 
   const handleSelectRepo = async (repoPath: string) => {
-    setActivityOpen(false);
-    if (repoPath === activeRepoPath) return;
-    setAppError("");
+    activityOpen.set(false);
+    if (repoPath === activeRepoPath.peek()) return;
+    appError.set("");
     try {
       await GitService.SetActiveRepo(repoPath);
     } catch (err) {
-      setAppError(formatError(err));
+      appError.set(formatError(err));
     }
-    setChangesFilter("");
-    setCommitFilter("");
-    setDebouncedCommitFilter("");
-    setSelectedChange(null);
-    setUncheckedKeys(new Set());
-    setCommitSummary("");
-    setCommitDescription("");
-    setSelectedCommitHash("");
-    setForceLoadDiff(false);
-    setActiveRepoPath(repoPath);
+    batch(() => {
+      changesFilter.set("");
+      commitFilter.set("");
+      debouncedCommitFilter.set("");
+      selectedChange.set(null);
+      uncheckedKeys.set(new Set());
+      commitSummary.set("");
+      commitDescription.set("");
+      selectedCommitHash.set("");
+      forceLoadDiff.set(false);
+      activeRepoPath.set(repoPath);
+    });
   };
 
   const handleAddRepo = async (repoPath: string) => {
     const info = await GitService.AddRepo(repoPath);
     const cfg = await GitService.ListRepos();
-    setRepos(cfg.repos ?? []);
-    setRepoInfo(info);
-    setChangesFilter("");
-    setCommitFilter("");
-    setDebouncedCommitFilter("");
-    setSelectedChange(null);
-    setUncheckedKeys(new Set());
-    setCommitSummary("");
-    setCommitDescription("");
-    setSelectedCommitHash("");
-    setForceLoadDiff(false);
-    if (info.path === activeRepoPath) {
+    const curActive = activeRepoPath.peek();
+    batch(() => {
+      repos.set(cfg.repos ?? []);
+      repoInfo.set(info);
+      changesFilter.set("");
+      commitFilter.set("");
+      debouncedCommitFilter.set("");
+      selectedChange.set(null);
+      uncheckedKeys.set(new Set());
+      commitSummary.set("");
+      commitDescription.set("");
+      selectedCommitHash.set("");
+      forceLoadDiff.set(false);
+    });
+    if (info.path === curActive) {
       await loadRepositoryData(info.path, "", false);
     } else {
-      setActiveRepoPath(info.path);
+      activeRepoPath.set(info.path);
     }
   };
 
   const handleRemoveRepo = async (repoPath: string) => {
-    // Drop cached entries for the removed repo; commit SHAs are otherwise immutable.
     const repoPrefix = repoPath + String.fromCharCode(0);
     commitDetailCache.invalidatePrefix(repoPrefix);
     commitFileDiffCache.invalidatePrefix(repoPrefix);
     try {
       const cfg = await GitService.RemoveRepo(repoPath);
       const nextRepos = cfg.repos ?? [];
-      setRepos(nextRepos);
-      if (repoPath === activeRepoPath) {
-        const nextActive = cfg.activeRepo || "";
-        setActiveRepoPath(nextActive);
-        if (!nextActive) {
-          lastLoadedCommitFilterRef.current = null;
-          setRepoInfo(null);
-          setBranchList(null);
-          setChanges([]);
-          setUncheckedKeys(new Set());
-          setCommits([]);
-          setIncomingCommits([]);
-          setSelectedChange(null);
-          setSelectedCommitHash("");
-          setCommitDetail(null);
-          setSelectedCommitFile(null);
-          setDiff(null);
+      batch(() => {
+        repos.set(nextRepos);
+        if (repoPath === activeRepoPath.peek()) {
+          const nextActive = cfg.activeRepo || "";
+          activeRepoPath.set(nextActive);
+          if (!nextActive) {
+            lastLoadedCommitFilter = null;
+            repoInfo.set(null);
+            branchList.set(null);
+            changes.set([]);
+            uncheckedKeys.set(new Set());
+            commits.set([]);
+            incomingCommits.set([]);
+            selectedChange.set(null);
+            selectedCommitHash.set("");
+            commitDetail.set(null);
+            selectedCommitFile.set(null);
+            diff.set(null);
+          }
         }
-      }
+      });
     } catch (err) {
-      setAppError(formatError(err));
+      appError.set(formatError(err));
     }
   };
 
-  const handleLoadMoreCommits = useCallback(async () => {
-    if (!activeRepoPath || loadingMoreCommits || !hasMoreCommits) return;
-    const seq = commitsSeqRef.current;
-    setLoadingMoreCommits(true);
+  const handleLoadMoreCommits = async () => {
+    const repoPath = activeRepoPath.peek();
+    if (!repoPath || loadingMoreCommits.peek() || !hasMoreCommits.peek()) return;
+    const seq = commitsSeq;
+    loadingMoreCommits.set(true);
     try {
       const more = await GitService.GetCommits(
-        activeRepoPath,
-        commits.length,
+        repoPath,
+        commits.peek().length,
         COMMIT_PAGE_SIZE,
-        debouncedCommitFilter
+        debouncedCommitFilter.peek()
       );
-      if (seq !== commitsSeqRef.current) return;
+      if (seq !== commitsSeq) return;
       const safeMore = more ?? [];
-      setCommits((prev) => {
-        const existing = new Set(prev.map((c) => c.hash));
-        const unique = safeMore.filter((c) => !existing.has(c.hash));
-        return [...prev, ...unique];
+      batch(() => {
+        commits.update((prev) => {
+          const existing = new Set(prev.map((c) => c.hash));
+          const unique = safeMore.filter((c) => !existing.has(c.hash));
+          return [...prev, ...unique];
+        });
+        hasMoreCommits.set(safeMore.length === COMMIT_PAGE_SIZE);
       });
-      setHasMoreCommits(safeMore.length === COMMIT_PAGE_SIZE);
     } catch (err) {
-      setAppError(formatError(err));
+      appError.set(formatError(err));
     } finally {
-      setLoadingMoreCommits(false);
+      loadingMoreCommits.set(false);
     }
-  }, [
-    activeRepoPath,
-    loadingMoreCommits,
-    hasMoreCommits,
-    commits.length,
-    debouncedCommitFilter,
-  ]);
+  };
+
+  // Derived signals passed to child components
+  const selectedChangeKey = computed(() => {
+    const sc = selectedChange.get();
+    return sc ? changeFileKey(sc) : "";
+  });
+  const currentBranch = computed(() => repoInfo.get()?.branch ?? "");
+  const isDetached = computed(() => repoInfo.get()?.isDetached ?? false);
+  const upstreamName = computed(() => repoInfo.get()?.sync?.upstream ?? "");
+  const aheadCount = computed(() => repoInfo.get()?.sync?.ahead ?? 0);
+  const hasCommits = computed(() => repoInfo.get()?.hasCommits ?? true);
+  const selectedCommitFileKey = computed(() => {
+    const scf = selectedCommitFile.get();
+    return scf ? commitFileKey(scf) : "";
+  });
+  const changesScrollResetKey = computed(
+    () => `${activeRepoPath.get()}:changes:${selectedChangeKey.get()}`
+  );
+  const changesEmptyTitle = computed(() =>
+    changes.get().length === 0 ? "No local changes" : "No file selected"
+  );
+  const changesEmptyDesc = computed(() =>
+    changes.get().length === 0
+      ? "Your working tree and staging area match HEAD."
+      : "Select a changed file on the left to inspect its diff."
+  );
+  const isDeleteBranchDefault = computed(() => {
+    const b = branchToDelete.get();
+    return Boolean(b) && b?.name === branchList.get()?.defaultBranch;
+  });
+
+  const viewState = computed<"activity" | "empty" | "workspace">(() => {
+    if (activityOpen.get() && repos.get().length > 0) return "activity";
+    if (!activeRepoPath.get()) return "empty";
+    return "workspace";
+  });
 
   return (
     <div className="app-shell">
@@ -1031,215 +1097,258 @@ export function App() {
         isRefreshing={isRefreshing}
         syncAction={syncAction}
         lastRefreshedAt={lastRefreshedAt}
-        sidebarWidth={sidebarWidth}
         activityOpen={activityOpen}
-        onToggleActivity={() => setActivityOpen((prev) => !prev)}
-        onSelectRepo={handleSelectRepo}
-        onRemoveRepo={handleRemoveRepo}
-        onOpenAddRepo={() => setAddModalOpen(true)}
-        onRefresh={handleRefresh}
-        onSwitchBranch={handleSwitchBranch}
-        onRequestDeleteBranch={(b) => setBranchToDelete(b)}
+        onToggleActivity={() => activityOpen.update((prev) => !prev)}
+        onSelectRepo={(p) => void handleSelectRepo(p)}
+        onRemoveRepo={(p) => void handleRemoveRepo(p)}
+        onOpenAddRepo={() => addModalOpen.set(true)}
+        onRefresh={() => void handleRefresh()}
+        onSwitchBranch={(b) => void handleSwitchBranch(b)}
+        onRequestDeleteBranch={(b) => branchToDelete.set(b)}
         onFetch={handleFetch}
         onPull={handlePull}
         onPush={handlePush}
       />
 
-      {appError && (
-        <div className="error-banner" role="alert">
-          <span>{appError}</span>
-          <button
-            type="button"
-            className="error-dismiss"
-            onClick={() => setAppError("")}
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
+      {() =>
+        appError.get() ? (
+          <div className="error-banner" role="alert">
+            <span>{appError}</span>
+            <button
+              type="button"
+              className="error-dismiss"
+              onClick={() => appError.set("")}
+            >
+              Dismiss
+            </button>
+          </div>
+        ) : null
+      }
 
-      {activityOpen && repos.length > 0 ? (
-        <ContributionsView
-          repos={repos}
-          refreshToken={activityRefreshToken}
-          onOpenRepoHistory={(repoPath) => {
-            setActiveTab("history");
-            setActivityOpen(false);
-            if (repoPath !== activeRepoPath) {
-              void handleSelectRepo(repoPath);
-            }
-          }}
-          onOpenRepoCommit={(repoPath, hash) => {
-            setActiveTab("history");
-            setActivityOpen(false);
-            setForceLoadDiff(false);
-            if (repoPath === activeRepoPath) {
-              setCommitFilter("");
-              setDebouncedCommitFilter("");
-              setSelectedCommitFile(null);
-              setDiff(null);
-              setDiffError("");
-              setSelectedCommitHash(hash);
-            } else {
-              pendingCommitHashRef.current = hash;
-              void handleSelectRepo(repoPath);
-            }
-          }}
-        />
-      ) : !activeRepoPath ? (
-        <div className="center-state">
-          <FolderGit2 size={42} color="var(--text-muted)" />
-          <h2 className="center-state-title">No Local Repository Selected</h2>
-          <p className="center-state-desc">
-            Add a local Git repository to inspect working tree changes, commit
-            updates, manage branches, and sync with remotes.
-          </p>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => setAddModalOpen(true)}
-          >
-            <Plus size={14} />
-            Add Local Repository
-          </button>
-        </div>
-      ) : (
-        <main className="workspace">
-          <Sidebar
-            width={sidebarWidth}
-            activeTab={activeTab}
-            onTabChange={(tab) => {
-              setForceLoadDiff(false);
-              setActiveTab(tab);
-            }}
-            changes={changes}
-            changesFilter={changesFilter}
-            onChangesFilterChange={setChangesFilter}
-            selectedChangeKey={selectedChange ? changeFileKey(selectedChange) : ""}
-            onSelectChange={(file) => {
-              setForceLoadDiff(false);
-              setSelectedChange(file);
-            }}
-            uncheckedKeys={uncheckedKeys}
-            onToggleFileCheck={handleToggleFileCheck}
-            onToggleAllCheck={handleToggleAllCheck}
-            commitSummary={commitSummary}
-            onCommitSummaryChange={setCommitSummary}
-            commitDescription={commitDescription}
-            onCommitDescriptionChange={setCommitDescription}
-            onCommit={handleCommit}
-            isCommitting={isCommitting}
-            currentBranch={repoInfo?.branch ?? ""}
-            isDetached={repoInfo?.isDetached ?? false}
-            commits={commits}
-            incomingCommits={incomingCommits}
-            upstreamName={repoInfo?.sync?.upstream ?? ""}
-            aheadCount={repoInfo?.sync?.ahead ?? 0}
-            commitFilter={commitFilter}
-            onCommitFilterChange={setCommitFilter}
-            selectedCommitHash={selectedCommitHash}
-            onSelectCommit={(hash) => {
-              if (hash === selectedCommitHash) return;
-              setForceLoadDiff(false);
-              // Drop the previous commit's file/diff immediately so neither
-              // lingers while the new commit detail loads.
-              setSelectedCommitFile(null);
-              setDiff(null);
-              setDiffError("");
-              setSelectedCommitHash(hash);
-            }}
-            hasMoreCommits={hasMoreCommits}
-            loadingMoreCommits={loadingMoreCommits}
-            onLoadMoreCommits={handleLoadMoreCommits}
-            hasCommits={repoInfo?.hasCommits ?? true}
-            historyListRef={historyListRef}
-            onFocusCommitFiles={() =>
-              commitFilesListRef.current?.focus({ preventScroll: true })
-            }
-          />
-
-          <div
-            className="resize-handle"
-            role="separator"
-            aria-orientation="vertical"
-            title="Drag to resize (double-click to reset)"
-            onMouseDown={(e) => {
-              const maxSidebar = Math.max(240, Math.min(480, window.innerWidth - 460));
-              startResize(e, sidebarWidth, 200, maxSidebar, setSidebarWidth);
-            }}
-            onDoubleClick={() => setSidebarWidth(DEFAULT_SIDEBAR_WIDTH)}
-          />
-
-          {activeTab === "changes" ? (
-            <div className="main-pane">
-              <DiffView
-                diff={diff}
-                loading={diffLoading}
-                error={diffError}
-                viewMode={viewMode}
-                ignoreWhitespace={ignoreWhitespace}
-                onChangeViewMode={handleChangeViewMode}
-                onToggleIgnoreWhitespace={handleToggleIgnoreWhitespace}
-                onForceLoad={() => setForceLoadDiff(true)}
-                scrollResetKey={`${activeRepoPath}:changes:${selectedChange ? changeFileKey(selectedChange) : ""}`}
-                emptyTitle={
-                  changes.length === 0 ? "No local changes" : "No file selected"
+      {() => {
+        const state = viewState.get();
+        if (state === "activity") {
+          return (
+            <ContributionsView
+              repos={repos}
+              refreshToken={activityRefreshToken}
+              onOpenRepoHistory={(repoPath) => {
+                batch(() => {
+                  activeTab.set("history");
+                  activityOpen.set(false);
+                });
+                if (repoPath !== activeRepoPath.peek()) {
+                  void handleSelectRepo(repoPath);
                 }
-                emptyDescription={
-                  changes.length === 0
-                    ? "Your working tree and staging area match HEAD."
-                    : "Select a changed file on the left to inspect its diff."
+              }}
+              onOpenRepoCommit={(repoPath, hash) => {
+                batch(() => {
+                  activeTab.set("history");
+                  activityOpen.set(false);
+                  forceLoadDiff.set(false);
+                });
+                if (repoPath === activeRepoPath.peek()) {
+                  batch(() => {
+                    commitFilter.set("");
+                    debouncedCommitFilter.set("");
+                    selectedCommitFile.set(null);
+                    diff.set(null);
+                    diffError.set("");
+                    selectedCommitHash.set(hash);
+                  });
+                } else {
+                  pendingCommitHash = hash;
+                  void handleSelectRepo(repoPath);
                 }
-              />
+              }}
+            />
+          );
+        }
+
+        if (state === "empty") {
+          return (
+            <div className="center-state">
+              <FolderGit2 size={42} color="var(--text-muted)" />
+              <h2 className="center-state-title">
+                No Local Repository Selected
+              </h2>
+              <p className="center-state-desc">
+                Add a local Git repository to inspect working tree changes,
+                commit updates, manage branches, and sync with remotes.
+              </p>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => addModalOpen.set(true)}
+              >
+                <Plus size={14} />
+                Add Local Repository
+              </button>
             </div>
-          ) : (
-            <CommitDetailPane
-              detail={commitDetail}
-              detailLoading={detailLoading}
-              detailError={detailError}
-              filesPaneWidth={filesPaneWidth}
-              onStartResizeFilesPane={(e) => {
-                const maxFiles = Math.max(220, Math.min(520, window.innerWidth - sidebarWidth - 260));
-                startResize(e, filesPaneWidth, 180, maxFiles, setFilesPaneWidth);
+          );
+        }
+
+        return (
+          <main className="workspace">
+            <Sidebar
+              width={sidebarWidth}
+              activeTab={activeTab}
+              onTabChange={(tab) => {
+                batch(() => {
+                  forceLoadDiff.set(false);
+                  activeTab.set(tab);
+                });
               }}
-              onResetFilesPaneWidth={() => setFilesPaneWidth(DEFAULT_FILES_PANE_WIDTH)}
-              selectedFileKey={
-                selectedCommitFile ? commitFileKey(selectedCommitFile) : ""
-              }
-              onSelectFile={(file) => {
-                setForceLoadDiff(false);
-                setSelectedCommitFile(file);
+              changes={changes}
+              changesFilter={changesFilter}
+              onChangesFilterChange={(q) => changesFilter.set(q)}
+              selectedChangeKey={selectedChangeKey}
+              onSelectChange={(file) => {
+                batch(() => {
+                  forceLoadDiff.set(false);
+                  selectedChange.set(file);
+                });
               }}
-              diff={diff}
-              diffLoading={diffLoading}
-              diffError={diffError}
-              viewMode={viewMode}
-              ignoreWhitespace={ignoreWhitespace}
-              onChangeViewMode={handleChangeViewMode}
-              onToggleIgnoreWhitespace={handleToggleIgnoreWhitespace}
-              onForceLoad={() => setForceLoadDiff(true)}
-              filesListRef={commitFilesListRef}
-              onFocusCommitList={() =>
-                historyListRef.current?.focus({ preventScroll: true })
+              uncheckedKeys={uncheckedKeys}
+              onToggleFileCheck={handleToggleFileCheck}
+              onToggleAllCheck={handleToggleAllCheck}
+              commitSummary={commitSummary}
+              onCommitSummaryChange={(v) => commitSummary.set(v)}
+              commitDescription={commitDescription}
+              onCommitDescriptionChange={(v) => commitDescription.set(v)}
+              onCommit={handleCommit}
+              isCommitting={isCommitting}
+              currentBranch={currentBranch}
+              isDetached={isDetached}
+              commits={commits}
+              incomingCommits={incomingCommits}
+              upstreamName={upstreamName}
+              aheadCount={aheadCount}
+              commitFilter={commitFilter}
+              onCommitFilterChange={(q) => commitFilter.set(q)}
+              selectedCommitHash={selectedCommitHash}
+              onSelectCommit={(hash) => {
+                if (hash === selectedCommitHash.peek()) return;
+                batch(() => {
+                  forceLoadDiff.set(false);
+                  selectedCommitFile.set(null);
+                  diff.set(null);
+                  diffError.set("");
+                  selectedCommitHash.set(hash);
+                });
+              }}
+              hasMoreCommits={hasMoreCommits}
+              loadingMoreCommits={loadingMoreCommits}
+              onLoadMoreCommits={() => void handleLoadMoreCommits()}
+              hasCommits={hasCommits}
+              onHistoryListEl={(el) => {
+                historyListEl = el;
+              }}
+              onFocusCommitFiles={() =>
+                commitFilesListEl?.focus({ preventScroll: true })
               }
             />
-          )}
-        </main>
-      )}
+
+            <div
+              className="resize-handle"
+              role="separator"
+              aria-orientation="vertical"
+              title="Drag to resize (double-click to reset)"
+              onMouseDown={(e) => {
+                const maxSidebar = Math.max(
+                  240,
+                  Math.min(480, window.innerWidth - 460)
+                );
+                startResize(e, sidebarWidth.peek(), 200, maxSidebar, (w) =>
+                  sidebarWidth.set(w)
+                );
+              }}
+              onDblClick={() => sidebarWidth.set(DEFAULT_SIDEBAR_WIDTH)}
+            />
+
+            {() => {
+              if (activeTab.get() === "changes") {
+                return (
+                  <div className="main-pane">
+                    <DiffView
+                      diff={diff}
+                      loading={diffLoading}
+                      error={diffError}
+                      viewMode={viewMode}
+                      ignoreWhitespace={ignoreWhitespace}
+                      onChangeViewMode={handleChangeViewMode}
+                      onToggleIgnoreWhitespace={handleToggleIgnoreWhitespace}
+                      onForceLoad={() => forceLoadDiff.set(true)}
+                      scrollResetKey={changesScrollResetKey}
+                      emptyTitle={changesEmptyTitle}
+                      emptyDescription={changesEmptyDesc}
+                    />
+                  </div>
+                );
+              }
+              return (
+                <CommitDetailPane
+                  detail={commitDetail}
+                  detailLoading={detailLoading}
+                  detailError={detailError}
+                  filesPaneWidth={filesPaneWidth}
+                  onStartResizeFilesPane={(e) => {
+                    const maxFiles = Math.max(
+                      220,
+                      Math.min(
+                        520,
+                        window.innerWidth - sidebarWidth.peek() - 260
+                      )
+                    );
+                    startResize(
+                      e,
+                      filesPaneWidth.peek(),
+                      180,
+                      maxFiles,
+                      (w) => filesPaneWidth.set(w)
+                    );
+                  }}
+                  onResetFilesPaneWidth={() =>
+                    filesPaneWidth.set(DEFAULT_FILES_PANE_WIDTH)
+                  }
+                  selectedFileKey={selectedCommitFileKey}
+                  onSelectFile={(file) => {
+                    batch(() => {
+                      forceLoadDiff.set(false);
+                      selectedCommitFile.set(file);
+                    });
+                  }}
+                  diff={diff}
+                  diffLoading={diffLoading}
+                  diffError={diffError}
+                  viewMode={viewMode}
+                  ignoreWhitespace={ignoreWhitespace}
+                  onChangeViewMode={handleChangeViewMode}
+                  onToggleIgnoreWhitespace={handleToggleIgnoreWhitespace}
+                  onForceLoad={() => forceLoadDiff.set(true)}
+                  onFilesListEl={(el) => {
+                    commitFilesListEl = el;
+                  }}
+                  onFocusCommitList={() =>
+                    historyListEl?.focus({ preventScroll: true })
+                  }
+                />
+              );
+            }}
+          </main>
+        );
+      }}
 
       <AddRepoModal
         open={addModalOpen}
-        onClose={() => setAddModalOpen(false)}
+        onClose={() => addModalOpen.set(false)}
         onAdded={handleAddRepo}
       />
 
       <DeleteBranchModal
         branch={branchToDelete}
-        isDefault={
-          Boolean(branchToDelete) &&
-          branchToDelete?.name === branchList?.defaultBranch
-        }
-        onClose={() => setBranchToDelete(null)}
+        isDefault={isDeleteBranchDefault}
+        onClose={() => branchToDelete.set(null)}
         onConfirmDelete={handleConfirmDeleteBranch}
       />
     </div>

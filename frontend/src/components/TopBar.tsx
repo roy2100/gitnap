@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { computed, signal, type Context, type ReadonlySignal } from "underreact";
+import type {
+  BranchInfo,
+  BranchList,
+  RepoInfo,
+} from "../../bindings/gitnap/internal/git/models";
+import type { RepoEntry } from "../../bindings/gitnap/internal/store/models";
 import {
   ArrowDown,
   ArrowDownUp,
@@ -12,26 +18,19 @@ import {
   RefreshCw,
   Trash2,
   UploadCloud,
-} from "lucide-react";
-import type {
-  BranchInfo,
-  BranchList,
-  RepoInfo,
-} from "../../bindings/gitnap/internal/git/models";
-import type { RepoEntry } from "../../bindings/gitnap/internal/store/models";
+} from "./Icons";
 
 export type SyncAction = "fetch" | "pull" | "push" | null;
 
 interface TopBarProps {
-  repos: RepoEntry[];
-  activeRepoPath: string;
-  repoInfo: RepoInfo | null;
-  branchList: BranchList | null;
-  isRefreshing: boolean;
-  syncAction: SyncAction;
-  lastRefreshedAt: Date | null;
-  sidebarWidth: number;
-  activityOpen: boolean;
+  repos: ReadonlySignal<RepoEntry[]>;
+  activeRepoPath: ReadonlySignal<string>;
+  repoInfo: ReadonlySignal<RepoInfo | null>;
+  branchList: ReadonlySignal<BranchList | null>;
+  isRefreshing: ReadonlySignal<boolean>;
+  syncAction: ReadonlySignal<SyncAction>;
+  lastRefreshedAt: ReadonlySignal<Date | null>;
+  activityOpen: ReadonlySignal<boolean>;
   onToggleActivity: () => void;
   onSelectRepo: (path: string) => void;
   onRemoveRepo: (path: string) => void;
@@ -44,15 +43,15 @@ interface TopBarProps {
   onPush: () => void;
 }
 
-function BranchRow({
-  branch,
-  onPick,
-  onRequestDelete,
-}: {
-  branch: BranchInfo;
-  onPick: () => void;
-  onRequestDelete: () => void;
-}) {
+function BranchRow(
+  props: {
+    branch: BranchInfo;
+    onPick: () => void;
+    onRequestDelete: () => void;
+  },
+  _ctx: Context
+) {
+  const { branch, onPick, onRequestDelete } = props;
   return (
     <div
       className="repo-popover-item"
@@ -64,7 +63,7 @@ function BranchRow({
         style={{
           visibility: branch.isCurrent ? "visible" : "hidden",
           color: "var(--accent)",
-          flexShrink: 0,
+          flexShrink: "0",
         }}
       />
       <div className="repo-popover-info">
@@ -93,343 +92,398 @@ function BranchRow({
   );
 }
 
-export function TopBar({
-  repos,
-  activeRepoPath,
-  repoInfo,
-  branchList,
-  isRefreshing,
-  syncAction,
-  lastRefreshedAt,
-  sidebarWidth: _sidebarWidth,
-  activityOpen,
-  onToggleActivity,
-  onSelectRepo,
-  onRemoveRepo,
-  onOpenAddRepo,
-  onRefresh,
-  onSwitchBranch,
-  onRequestDeleteBranch,
-  onFetch,
-  onPull,
-  onPush,
-}: TopBarProps) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [filter, setFilter] = useState("");
-  const containerRef = useRef<HTMLDivElement>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
+export function TopBar(props: TopBarProps, ctx: Context) {
+  const menuOpen = signal(false);
+  const filter = signal("");
+  let containerEl: HTMLDivElement | null = null;
+  let searchInputEl: HTMLInputElement | null = null;
 
-  const [branchOpen, setBranchOpen] = useState(false);
-  const [branchFilter, setBranchFilter] = useState("");
-  const branchContainerRef = useRef<HTMLDivElement>(null);
-  const branchSearchInputRef = useRef<HTMLInputElement>(null);
+  const branchOpen = signal(false);
+  const branchFilter = signal("");
+  let branchContainerEl: HTMLDivElement | null = null;
+  let branchSearchInputEl: HTMLInputElement | null = null;
 
-  useEffect(() => {
-    if (!menuOpen) {
-      setFilter("");
-      return;
-    }
-    searchInputRef.current?.focus();
-
-    const handleMouseDown = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
+  ctx.watch(
+    menuOpen,
+    (isOpen, onCleanup) => {
+      if (!isOpen) {
+        filter.set("");
+        return;
       }
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleMouseDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handleMouseDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [menuOpen]);
+      queueMicrotask(() => searchInputEl?.focus());
 
-  const filteredRepos = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    if (!q) return repos;
-    return repos.filter(
+      const handleMouseDown = (e: MouseEvent) => {
+        if (containerEl && !containerEl.contains(e.target as Node)) {
+          menuOpen.set(false);
+        }
+      };
+      const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+          menuOpen.set(false);
+        }
+      };
+      document.addEventListener("mousedown", handleMouseDown);
+      document.addEventListener("keydown", handleKeyDown);
+      onCleanup(() => {
+        document.removeEventListener("mousedown", handleMouseDown);
+        document.removeEventListener("keydown", handleKeyDown);
+      });
+    },
+    { immediate: false }
+  );
+
+  ctx.watch(
+    branchOpen,
+    (isOpen, onCleanup) => {
+      if (!isOpen) {
+        branchFilter.set("");
+        return;
+      }
+      queueMicrotask(() => branchSearchInputEl?.focus());
+
+      const handleMouseDown = (e: MouseEvent) => {
+        if (branchContainerEl && !branchContainerEl.contains(e.target as Node)) {
+          branchOpen.set(false);
+        }
+      };
+      const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+          branchOpen.set(false);
+        }
+      };
+      document.addEventListener("mousedown", handleMouseDown);
+      document.addEventListener("keydown", handleKeyDown);
+      onCleanup(() => {
+        document.removeEventListener("mousedown", handleMouseDown);
+        document.removeEventListener("keydown", handleKeyDown);
+      });
+    },
+    { immediate: false }
+  );
+
+  const filteredRepos = computed(() => {
+    const q = filter.get().trim().toLowerCase();
+    const list = props.repos.get();
+    if (!q) return list;
+    return list.filter(
       (r) =>
         r.name.toLowerCase().includes(q) || r.path.toLowerCase().includes(q)
     );
-  }, [repos, filter]);
+  });
 
-  useEffect(() => {
-    if (!branchOpen) {
-      setBranchFilter("");
-      return;
-    }
-    branchSearchInputRef.current?.focus();
+  const allBranches = computed(() => props.branchList.get()?.branches ?? []);
+  const filteredBranches = computed(() => {
+    const q = branchFilter.get().trim().toLowerCase();
+    const list = allBranches.get();
+    if (!q) return list;
+    return list.filter((b) => b.name.toLowerCase().includes(q));
+  });
 
-    const handleMouseDown = (e: MouseEvent) => {
-      if (
-        branchContainerRef.current &&
-        !branchContainerRef.current.contains(e.target as Node)
-      ) {
-        setBranchOpen(false);
+  const repoDisplayName = computed(() => {
+    const info = props.repoInfo.get();
+    const activePath = props.activeRepoPath.get();
+    const activeEntry = props.repos.get().find((r) => r.path === activePath);
+    return info?.name || activeEntry?.name || "No Repository Selected";
+  });
+
+  const branchDisplay = computed(() => {
+    const info = props.repoInfo.get();
+    const activePath = props.activeRepoPath.get();
+    return info?.branch || (activePath ? "Loading..." : "—");
+  });
+
+  const refreshTooltip = computed(() => {
+    const dt = props.lastRefreshedAt.get();
+    const sub = dt
+      ? `Updated ${dt.toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        })}`
+      : "Cmd+R";
+    return `Refresh repository status and history (${sub})`;
+  });
+
+  const syncMeta = computed(() => {
+    const info = props.repoInfo.get();
+    const sync = info?.sync;
+    const hasRemote = Boolean(sync && (sync.remote || sync.hasUpstream));
+    const remoteName = sync?.remote || "origin";
+
+    let syncTitle = `Fetch ${remoteName}`;
+    let syncSub = sync?.upstream || remoteName;
+    let syncTooltip = `Fetch updates from ${remoteName}`;
+    let iconKind: "fetch" | "publish" | "pull" | "push" = "fetch";
+    let syncHandler = props.onFetch;
+    let showMiniFetch = false;
+
+    if (sync && info) {
+      if (!sync.hasUpstream && !info.isDetached && info.hasCommits) {
+        syncTitle = "Publish branch";
+        syncSub = `to ${remoteName}`;
+        syncTooltip = `Publish ${info.branch} to ${remoteName}`;
+        iconKind = "publish";
+        syncHandler = props.onPush;
+        showMiniFetch = Boolean(sync.remote);
+      } else if (sync.behind > 0) {
+        syncTitle = `Pull ${remoteName}`;
+        syncSub = sync.upstream || remoteName;
+        syncTooltip = `Pull ${sync.behind} incoming commit${sync.behind === 1 ? "" : "s"} from ${syncSub}`;
+        iconKind = "pull";
+        syncHandler = props.onPull;
+        showMiniFetch = true;
+      } else if (sync.ahead > 0) {
+        syncTitle = `Push ${remoteName}`;
+        syncSub = sync.upstream || remoteName;
+        syncTooltip = `Push ${sync.ahead} local commit${sync.ahead === 1 ? "" : "s"} to ${syncSub}`;
+        iconKind = "push";
+        syncHandler = props.onPush;
+        showMiniFetch = true;
       }
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setBranchOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleMouseDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handleMouseDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [branchOpen]);
-
-  const allBranches = useMemo(
-    () => branchList?.branches ?? [],
-    [branchList]
-  );
-  const filteredBranches = useMemo(() => {
-    const q = branchFilter.trim().toLowerCase();
-    if (!q) return allBranches;
-    return allBranches.filter((b) => b.name.toLowerCase().includes(q));
-  }, [allBranches, branchFilter]);
-  const defaultBranchName = branchList?.defaultBranch || "";
-  const defaultBranchEntry = filteredBranches.find(
-    (b) => b.name === defaultBranchName
-  );
-  const otherBranches = filteredBranches.filter(
-    (b) => b.name !== defaultBranchName
-  );
-
-  const activeEntry = repos.find((r) => r.path === activeRepoPath);
-  const repoDisplayName =
-    repoInfo?.name || activeEntry?.name || "No Repository Selected";
-  const branchDisplay = repoInfo?.branch || (activeRepoPath ? "Loading..." : "—");
-
-  const refreshSubtitle = lastRefreshedAt
-    ? `Updated ${lastRefreshedAt.toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      })}`
-    : "Cmd+R";
-
-  const sync = repoInfo?.sync;
-  const hasRemote = Boolean(sync && (sync.remote || sync.hasUpstream));
-  const remoteName = sync?.remote || "origin";
-
-  let syncTitle = `Fetch ${remoteName}`;
-  let syncSub = sync?.upstream || remoteName;
-  let syncTooltip = `Fetch updates from ${remoteName}`;
-  let SyncIcon = ArrowDownUp;
-  let syncHandler = onFetch;
-  let showMiniFetch = false;
-
-  if (sync && repoInfo) {
-    if (!sync.hasUpstream && !repoInfo.isDetached && repoInfo.hasCommits) {
-      syncTitle = "Publish branch";
-      syncSub = `to ${remoteName}`;
-      syncTooltip = `Publish ${repoInfo.branch} to ${remoteName}`;
-      SyncIcon = UploadCloud;
-      syncHandler = onPush;
-      showMiniFetch = Boolean(sync.remote);
-    } else if (sync.behind > 0) {
-      syncTitle = `Pull ${remoteName}`;
-      syncSub = sync.upstream || remoteName;
-      syncTooltip = `Pull ${sync.behind} incoming commit${sync.behind === 1 ? "" : "s"} from ${syncSub}`;
-      SyncIcon = ArrowDown;
-      syncHandler = onPull;
-      showMiniFetch = true;
-    } else if (sync.ahead > 0) {
-      syncTitle = `Push ${remoteName}`;
-      syncSub = sync.upstream || remoteName;
-      syncTooltip = `Push ${sync.ahead} local commit${sync.ahead === 1 ? "" : "s"} to ${syncSub}`;
-      SyncIcon = ArrowUp;
-      syncHandler = onPush;
-      showMiniFetch = true;
     }
-  }
+
+    return {
+      sync,
+      hasRemote,
+      remoteName,
+      syncTitle,
+      syncSub,
+      syncTooltip,
+      iconKind,
+      syncHandler,
+      showMiniFetch,
+    };
+  });
 
   return (
     <header className="topbar-shell">
       <div className="topbar">
-        <div className="topbar-item" ref={containerRef}>
+        <div
+          className="topbar-item"
+          ref={(el) => {
+            containerEl = el;
+          }}
+        >
           <button
             type="button"
             className="topbar-pill topbar-pill-repo"
-            onClick={() => setMenuOpen((prev) => !prev)}
-            title={activeRepoPath || "Select or add a local repository"}
+            onClick={() => menuOpen.update((prev) => !prev)}
+            title={() =>
+              props.activeRepoPath.get() || "Select or add a local repository"
+            }
           >
             <FolderGit2 size={15} className="topbar-icon" />
             <span className="topbar-value">{repoDisplayName}</span>
             <ChevronDown size={13} className="topbar-chevron" />
           </button>
 
-          {menuOpen && (
-            <div className="repo-popover" role="dialog" aria-label="Repositories">
-              <div className="repo-popover-search">
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  className="text-input"
-                  placeholder="Filter repositories..."
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                />
-              </div>
+          {() => {
+            if (!menuOpen.get()) return null;
+            return (
+              <div className="repo-popover" role="dialog" aria-label="Repositories">
+                <div className="repo-popover-search">
+                  <input
+                    ref={(el) => {
+                      searchInputEl = el;
+                    }}
+                    type="text"
+                    className="text-input"
+                    placeholder="Filter repositories..."
+                    value={filter}
+                    onInput={(e) =>
+                      filter.set((e.currentTarget as HTMLInputElement).value)
+                    }
+                  />
+                </div>
 
-              <div className="repo-popover-list">
-                {filteredRepos.length === 0 ? (
-                  <div className="sidebar-empty" style={{ padding: "16px 12px" }}>
-                    {repos.length === 0
-                      ? "No repositories added yet"
-                      : "No matching repositories"}
-                  </div>
-                ) : (
-                  filteredRepos.map((repo) => {
-                    const isActive = repo.path === activeRepoPath;
-                    return (
-                      <div
-                        key={repo.path}
-                        className={`repo-popover-item${isActive ? " active" : ""}`}
-                        onClick={() => {
-                          setMenuOpen(false);
-                          onSelectRepo(repo.path);
-                        }}
-                      >
-                        <Check
-                          size={14}
-                          style={{
-                            visibility: isActive ? "visible" : "hidden",
-                            color: "var(--accent)",
-                            flexShrink: 0,
-                          }}
-                        />
-                        <div className="repo-popover-info">
-                          <span className="repo-popover-name">{repo.name}</span>
-                          <span className="repo-popover-path" title={repo.path}>
-                            {repo.path}
-                          </span>
+                <div className="repo-popover-list">
+                  {() => {
+                    const list = filteredRepos.get();
+                    const allRepos = props.repos.get();
+                    const activePath = props.activeRepoPath.get();
+                    if (list.length === 0) {
+                      return (
+                        <div
+                          className="sidebar-empty"
+                          style={{ padding: "16px 12px" }}
+                        >
+                          {allRepos.length === 0
+                            ? "No repositories added yet"
+                            : "No matching repositories"}
                         </div>
-                        <button
-                          type="button"
-                          className="repo-remove-btn"
-                          title="Remove from list"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onRemoveRepo(repo.path);
+                      );
+                    }
+                    return list.map((repo) => {
+                      const isActive = repo.path === activePath;
+                      return (
+                        <div
+                          className={`repo-popover-item${isActive ? " active" : ""}`}
+                          onClick={() => {
+                            menuOpen.set(false);
+                            props.onSelectRepo(repo.path);
                           }}
                         >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-
-              <div className="repo-popover-footer">
-                <button
-                  type="button"
-                  className="repo-add-action"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenAddRepo();
+                          <Check
+                            size={14}
+                            style={{
+                              visibility: isActive ? "visible" : "hidden",
+                              color: "var(--accent)",
+                              flexShrink: "0",
+                            }}
+                          />
+                          <div className="repo-popover-info">
+                            <span className="repo-popover-name">{repo.name}</span>
+                            <span className="repo-popover-path" title={repo.path}>
+                              {repo.path}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="repo-remove-btn"
+                            title="Remove from list"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              props.onRemoveRepo(repo.path);
+                            }}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      );
+                    });
                   }}
-                >
-                  <Plus size={14} />
-                  Add Local Repository...
-                </button>
+                </div>
+
+                <div className="repo-popover-footer">
+                  <button
+                    type="button"
+                    className="repo-add-action"
+                    onClick={() => {
+                      menuOpen.set(false);
+                      props.onOpenAddRepo();
+                    }}
+                  >
+                    <Plus size={14} />
+                    Add Local Repository...
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          }}
         </div>
 
-        <div className="topbar-item" ref={branchContainerRef}>
+        <div
+          className="topbar-item"
+          ref={(el) => {
+            branchContainerEl = el;
+          }}
+        >
           <button
             type="button"
             className="topbar-pill topbar-pill-branch"
             title={branchDisplay}
-            disabled={!activeRepoPath}
-            onClick={() => setBranchOpen((prev) => !prev)}
+            disabled={() => !props.activeRepoPath.get()}
+            onClick={() => branchOpen.update((prev) => !prev)}
           >
             <GitBranch size={14} className="topbar-icon" />
             <span className="topbar-value">{branchDisplay}</span>
             <ChevronDown size={13} className="topbar-chevron" />
           </button>
 
-          {branchOpen && (
-            <div
-              className="repo-popover branch-popover"
-              role="dialog"
-              aria-label="Branches"
-            >
-              <div className="repo-popover-search">
-                <input
-                  ref={branchSearchInputRef}
-                  type="text"
-                  className="text-input"
-                  placeholder="Filter branches..."
-                  value={branchFilter}
-                  onChange={(e) => setBranchFilter(e.target.value)}
-                />
-              </div>
+          {() => {
+            if (!branchOpen.get()) return null;
+            return (
+              <div
+                className="repo-popover branch-popover"
+                role="dialog"
+                aria-label="Branches"
+              >
+                <div className="repo-popover-search">
+                  <input
+                    ref={(el) => {
+                      branchSearchInputEl = el;
+                    }}
+                    type="text"
+                    className="text-input"
+                    placeholder="Filter branches..."
+                    value={branchFilter}
+                    onInput={(e) =>
+                      branchFilter.set((e.currentTarget as HTMLInputElement).value)
+                    }
+                  />
+                </div>
 
-              <div className="repo-popover-list">
-                {filteredBranches.length === 0 ? (
-                  <div className="sidebar-empty" style={{ padding: "16px 12px" }}>
-                    {allBranches.length === 0
-                      ? "No branches yet"
-                      : "No matching branches"}
-                  </div>
-                ) : (
-                  <>
-                    {defaultBranchEntry && (
-                      <>
-                        <div className="popover-section-label">
-                          Default Branch
+                <div className="repo-popover-list">
+                  {() => {
+                    const list = filteredBranches.get();
+                    const all = allBranches.get();
+                    if (list.length === 0) {
+                      return (
+                        <div
+                          className="sidebar-empty"
+                          style={{ padding: "16px 12px" }}
+                        >
+                          {all.length === 0
+                            ? "No branches yet"
+                            : "No matching branches"}
                         </div>
-                        <BranchRow
-                          branch={defaultBranchEntry}
-                          onPick={() => {
-                            setBranchOpen(false);
-                            onSwitchBranch(defaultBranchEntry.name);
-                          }}
-                          onRequestDelete={() => {
-                            setBranchOpen(false);
-                            onRequestDeleteBranch(defaultBranchEntry);
-                          }}
-                        />
-                      </>
-                    )}
-                    {otherBranches.length > 0 && (
+                      );
+                    }
+                    const defaultBranchName =
+                      props.branchList.get()?.defaultBranch || "";
+                    const defaultBranchEntry = list.find(
+                      (b) => b.name === defaultBranchName
+                    );
+                    const otherBranches = list.filter(
+                      (b) => b.name !== defaultBranchName
+                    );
+                    return (
                       <>
-                        <div className="popover-section-label">
-                          Other Branches
-                        </div>
-                        {otherBranches.map((b) => (
-                          <BranchRow
-                            key={b.name}
-                            branch={b}
-                            onPick={() => {
-                              setBranchOpen(false);
-                              onSwitchBranch(b.name);
-                            }}
-                            onRequestDelete={() => {
-                              setBranchOpen(false);
-                              onRequestDeleteBranch(b);
-                            }}
-                          />
-                        ))}
+                        {defaultBranchEntry && (
+                          <>
+                            <div className="popover-section-label">
+                              Default Branch
+                            </div>
+                            <BranchRow
+                              branch={defaultBranchEntry}
+                              onPick={() => {
+                                branchOpen.set(false);
+                                props.onSwitchBranch(defaultBranchEntry.name);
+                              }}
+                              onRequestDelete={() => {
+                                branchOpen.set(false);
+                                props.onRequestDeleteBranch(defaultBranchEntry);
+                              }}
+                            />
+                          </>
+                        )}
+                        {otherBranches.length > 0 && (
+                          <>
+                            <div className="popover-section-label">
+                              Other Branches
+                            </div>
+                            {otherBranches.map((b) => (
+                              <BranchRow
+                                branch={b}
+                                onPick={() => {
+                                  branchOpen.set(false);
+                                  props.onSwitchBranch(b.name);
+                                }}
+                                onRequestDelete={() => {
+                                  branchOpen.set(false);
+                                  props.onRequestDeleteBranch(b);
+                                }}
+                              />
+                            ))}
+                          </>
+                        )}
                       </>
-                    )}
-                  </>
-                )}
+                    );
+                  }}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          }}
         </div>
 
         <div className="topbar-spacer" />
@@ -437,12 +491,14 @@ export function TopBar({
         <div className="topbar-item">
           <button
             type="button"
-            className={`topbar-pill topbar-pill-activity${activityOpen ? " active" : ""}`}
-            onClick={onToggleActivity}
-            disabled={repos.length === 0}
-            aria-pressed={activityOpen}
-            title={
-              activityOpen
+            className={() =>
+              `topbar-pill topbar-pill-activity${props.activityOpen.get() ? " active" : ""}`
+            }
+            onClick={props.onToggleActivity}
+            disabled={() => props.repos.get().length === 0}
+            aria-pressed={props.activityOpen}
+            title={() =>
+              props.activityOpen.get()
                 ? "Return to repository workspace"
                 : "View contribution activity across local repositories"
             }
@@ -454,76 +510,108 @@ export function TopBar({
 
         <div className="topbar-divider" aria-hidden="true" />
 
-        {activeRepoPath && hasRemote && (
-          <div className="topbar-item">
-            <div className="topbar-sync-group">
-              <button
-                type="button"
-                className="topbar-sync-btn"
-                onClick={syncHandler}
-                disabled={syncAction !== null}
-                title={`${syncTooltip} (${syncSub})`}
-              >
-                <SyncIcon
-                  size={14}
-                  className={`topbar-icon${syncAction !== null && !showMiniFetch ? " spin" : ""}`}
-                />
-                <span className="topbar-value">
-                  {syncAction === "pull"
-                    ? "Pulling..."
-                    : syncAction === "push"
-                      ? "Pushing..."
-                      : syncAction === "fetch" && !showMiniFetch
-                        ? "Fetching..."
-                        : syncTitle}
-                </span>
-                {sync && (sync.ahead > 0 || sync.behind > 0) && (
-                  <span className="topbar-sync-badges">
-                    {sync.ahead > 0 && (
-                      <span className="sync-badge sync-badge-ahead">
-                        ↑ {sync.ahead}
-                      </span>
-                    )}
-                    {sync.behind > 0 && (
-                      <span className="sync-badge sync-badge-behind">
-                        ↓ {sync.behind}
-                      </span>
-                    )}
-                  </span>
-                )}
-              </button>
+        {() => {
+          const activePath = props.activeRepoPath.get();
+          const meta = syncMeta.get();
+          if (!activePath || !meta.hasRemote) return null;
+          const {
+            sync,
+            remoteName,
+            syncTitle,
+            syncSub,
+            syncTooltip,
+            iconKind,
+            syncHandler,
+            showMiniFetch,
+          } = meta;
 
-              {showMiniFetch && (
+          const SyncIcon =
+            iconKind === "publish"
+              ? UploadCloud
+              : iconKind === "pull"
+                ? ArrowDown
+                : iconKind === "push"
+                  ? ArrowUp
+                  : ArrowDownUp;
+
+          return (
+            <div className="topbar-item">
+              <div className="topbar-sync-group">
                 <button
                   type="button"
-                  className="topbar-btn-fetch-mini"
-                  onClick={onFetch}
-                  disabled={syncAction !== null}
-                  title={`Fetch ${remoteName}`}
-                  aria-label={`Fetch ${remoteName}`}
+                  className="topbar-sync-btn"
+                  onClick={syncHandler}
+                  disabled={() => props.syncAction.get() !== null}
+                  title={`${syncTooltip} (${syncSub})`}
                 >
-                  <ArrowDownUp
-                    size={13}
-                    className={syncAction === "fetch" ? "spin" : undefined}
+                  <SyncIcon
+                    size={14}
+                    className={() =>
+                      `topbar-icon${props.syncAction.get() !== null && !showMiniFetch ? " spin" : ""}`
+                    }
                   />
+                  <span className="topbar-value">
+                    {() => {
+                      const act = props.syncAction.get();
+                      if (act === "pull") return "Pulling...";
+                      if (act === "push") return "Pushing...";
+                      if (act === "fetch" && !showMiniFetch) return "Fetching...";
+                      return syncTitle;
+                    }}
+                  </span>
+                  {sync && (sync.ahead > 0 || sync.behind > 0) && (
+                    <span className="topbar-sync-badges">
+                      {sync.ahead > 0 && (
+                        <span className="sync-badge sync-badge-ahead">
+                          ↑ {sync.ahead}
+                        </span>
+                      )}
+                      {sync.behind > 0 && (
+                        <span className="sync-badge sync-badge-behind">
+                          ↓ {sync.behind}
+                        </span>
+                      )}
+                    </span>
+                  )}
                 </button>
-              )}
+
+                {showMiniFetch && (
+                  <button
+                    type="button"
+                    className="topbar-btn-fetch-mini"
+                    onClick={props.onFetch}
+                    disabled={() => props.syncAction.get() !== null}
+                    title={`Fetch ${remoteName}`}
+                    aria-label={`Fetch ${remoteName}`}
+                  >
+                    <ArrowDownUp
+                      size={13}
+                      className={() =>
+                        props.syncAction.get() === "fetch" ? "spin" : undefined
+                      }
+                    />
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        }}
 
         <div className="topbar-item">
           <button
             type="button"
             className="topbar-icon-btn"
-            onClick={onRefresh}
-            disabled={(!activeRepoPath && !activityOpen) || isRefreshing}
-            title={`Refresh repository status and history (${refreshSubtitle})`}
+            onClick={props.onRefresh}
+            disabled={() =>
+              (!props.activeRepoPath.get() && !props.activityOpen.get()) ||
+              props.isRefreshing.get()
+            }
+            title={refreshTooltip}
             aria-label="Refresh repository"
           >
             <RefreshCw
               size={15}
-              className={isRefreshing ? "spin" : undefined}
+              className={() => (props.isRefreshing.get() ? "spin" : undefined)}
             />
           </button>
         </div>
