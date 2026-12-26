@@ -2026,19 +2026,37 @@ td.diff-marker.diff-line-empty {
   border-bottom: 1px solid var(--border-subtle);
 }
 
+.image-diff-compare-pair {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.image-diff-compare-arrow {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 .image-swipe-stage,
 .image-onion-stage {
   position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   min-height: 320px;
-  padding: 24px;
   overflow: hidden;
   user-select: none;
 }
 
+.image-onion-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
 .image-swipe-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(320px, auto);
+  padding: 0;
   cursor: ew-resize;
   touch-action: none;
 }
@@ -2053,13 +2071,14 @@ td.diff-marker.diff-line-empty {
   pointer-events: none;
 }
 
-.image-swipe-before-layer {
-  position: absolute;
-  inset: 0;
+.image-swipe-layer {
+  grid-area: 1 / 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 24px;
+  box-sizing: border-box;
   pointer-events: none;
 }
 

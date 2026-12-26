@@ -118,14 +118,19 @@ function SwipeCompare(
   return (
     <div className="image-diff-compare-wrap">
       <div className="image-diff-compare-meta">
-        <span className="image-diff-badge image-diff-badge-del">
-          Before · {formatBytes(props.oldBlob.byteSize)}
-        </span>
+        <div className="image-diff-compare-pair">
+          <span className="image-diff-badge image-diff-badge-del">
+            Before · {formatBytes(props.oldBlob.byteSize)}
+          </span>
+          <span className="image-diff-compare-arrow" aria-hidden="true">
+            →
+          </span>
+          <span className="image-diff-badge image-diff-badge-add">
+            After · {formatBytes(props.newBlob.byteSize)}
+          </span>
+        </div>
         <span className={`image-diff-delta image-diff-delta-${delta.kind}`}>
           {delta.label}
-        </span>
-        <span className="image-diff-badge image-diff-badge-add">
-          After · {formatBytes(props.newBlob.byteSize)}
         </span>
       </div>
 
@@ -154,23 +159,27 @@ function SwipeCompare(
         }}
         onPointerCancel={() => dragging.set(false)}
       >
-        {/* Base layer: After (right side visible from position% to 100%, clipped so transparent PNGs don't bleed through) */}
-        <img
-          src={props.newBlob.dataURL}
-          alt={`${props.filePath} (After)`}
-          className="image-overlay-img"
-          style={() => ({ clipPath: `inset(0 0 0 ${position.get()}%)` })}
-          draggable={false}
-        />
-
-        {/* Clipped layer: Before (left side visible up to position%) */}
+        {/* Base layer: Before (right side visible from position% to 100%, so 0% = full Before) */}
         <div
-          className="image-swipe-before-layer"
-          style={() => ({ clipPath: `inset(0 ${100 - position.get()}% 0 0)` })}
+          className="image-swipe-layer image-swipe-before-layer"
+          style={() => ({ clipPath: `inset(0 0 0 ${position.get()}%)` })}
         >
           <img
             src={props.oldBlob.dataURL}
             alt={`${props.filePath} (Before)`}
+            className="image-overlay-img"
+            draggable={false}
+          />
+        </div>
+
+        {/* Revealed layer: After (left side wiped in from 0% to position%, so 100% = full After) */}
+        <div
+          className="image-swipe-layer image-swipe-after-layer"
+          style={() => ({ clipPath: `inset(0 ${100 - position.get()}% 0 0)` })}
+        >
+          <img
+            src={props.newBlob.dataURL}
+            alt={`${props.filePath} (After)`}
             className="image-overlay-img"
             draggable={false}
           />
@@ -220,14 +229,19 @@ function OnionSkinCompare(
   return (
     <div className="image-diff-compare-wrap">
       <div className="image-diff-compare-meta">
-        <span className="image-diff-badge image-diff-badge-del">
-          Before · {formatBytes(props.oldBlob.byteSize)}
-        </span>
+        <div className="image-diff-compare-pair">
+          <span className="image-diff-badge image-diff-badge-del">
+            Before · {formatBytes(props.oldBlob.byteSize)}
+          </span>
+          <span className="image-diff-compare-arrow" aria-hidden="true">
+            →
+          </span>
+          <span className="image-diff-badge image-diff-badge-add">
+            After · {formatBytes(props.newBlob.byteSize)}
+          </span>
+        </div>
         <span className={`image-diff-delta image-diff-delta-${delta.kind}`}>
           {delta.label}
-        </span>
-        <span className="image-diff-badge image-diff-badge-add">
-          After · {formatBytes(props.newBlob.byteSize)}
         </span>
       </div>
 
