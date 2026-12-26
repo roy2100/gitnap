@@ -1,9 +1,21 @@
-import { createRootContext, flushContextMounts, type Context } from "./context";
+import {
+  createRootContext,
+  dispatchContextError,
+  flushContextMounts,
+  type Context,
+} from "./context";
 import { effect, isSignal, untrack, type ReadonlySignal } from "./signal";
 
 export const SVG_NS = "http://www.w3.org/2000/svg";
 export const ELEMENT_SYMBOL = Symbol.for("underreact.element");
 export const FRAGMENT_SYMBOL = Symbol.for("underreact.fragment");
+
+let currentIsSvg = false;
+
+/** @internal Returns whether the runtime is currently materializing inside an SVG subtree. */
+export function isInSvgContext(): boolean {
+  return currentIsSvg;
+}
 
 export type Component<P = Record<string, never>> = (
   props: P,
@@ -64,6 +76,11 @@ const ENUMERATED_BOOL_ATTRS = new Set([
   "contentEditable",
 ]);
 
+interface StyleState {
+  prevKeys: Set<string>;
+  wasString: boolean;
+}
+
 function clearStyleProp(htmlEl: HTMLElement, prop: string): void {
   if (prop.startsWith("--")) {
     htmlEl.style.removeProperty(prop);
@@ -72,46 +89,58 @@ function clearStyleProp(htmlEl: HTMLElement, prop: string): void {
   }
 }
 
-function applyStyle(el: Element, value: unknown, prevKeys?: Set<string>): void {
+function applyStyle(el: Element, value: unknown, styleState?: StyleState): void {
   const htmlEl = el as HTMLElement;
   if (value == null || value === false) {
-    if (prevKeys) {
-      prevKeys.clear();
+    if (styleState) {
+      styleState.prevKeys.clear();
+      styleState.wasString = false;
     }
     el.removeAttribute("style");
     return;
   }
   if (typeof value === "string") {
-    if (prevKeys) {
-      prevKeys.clear();
+    if (styleState) {
+      styleState.prevKeys.clear();
+      styleState.wasString = true;
     }
     el.setAttribute("style", value);
     return;
   }
   if (typeof value === "object") {
+    if (styleState?.wasString) {
+      el.removeAttribute("style");
+      styleState.wasString = false;
+    }
     const styleObj = value as Record<string, string | number | null | undefined>;
     const nextKeys = new Set<string>();
     for (const [prop, val] of Object.entries(styleObj)) {
-      if (val == null) {
-        clearStyleProp(htmlEl, prop);
-      } else {
+      if (val != null) {
         nextKeys.add(prop);
-        if (prop.startsWith("--")) {
-          htmlEl.style.setProperty(prop, String(val));
-        } else {
-          (htmlEl.style as unknown as Record<string, string>)[prop] = String(val);
-        }
       }
     }
-    if (prevKeys) {
-      for (const oldProp of prevKeys) {
+    // Clear removed keys BEFORE applying new keys so shorthand -> longhand
+    // transitions (e.g. margin -> marginTop) do not wipe the new longhand.
+    if (styleState) {
+      for (const oldProp of styleState.prevKeys) {
         if (!nextKeys.has(oldProp)) {
           clearStyleProp(htmlEl, oldProp);
         }
       }
-      prevKeys.clear();
+    }
+    for (const [prop, val] of Object.entries(styleObj)) {
+      if (val == null) {
+        clearStyleProp(htmlEl, prop);
+      } else if (prop.startsWith("--")) {
+        htmlEl.style.setProperty(prop, String(val));
+      } else {
+        (htmlEl.style as unknown as Record<string, string>)[prop] = String(val);
+      }
+    }
+    if (styleState) {
+      styleState.prevKeys.clear();
       for (const k of nextKeys) {
-        prevKeys.add(k);
+        styleState.prevKeys.add(k);
       }
     }
   }
@@ -122,7 +151,7 @@ function applyProp(
   key: string,
   value: unknown,
   isSvg: boolean,
-  prevStyleKeys?: Set<string>,
+  styleState?: StyleState,
 ): void {
   if (key === "class" || key === "className") {
     const classStr = value == null || value === false ? "" : String(value);
@@ -139,7 +168,7 @@ function applyProp(
   }
 
   if (key === "style") {
-    applyStyle(el, value, prevStyleKeys);
+    applyStyle(el, value, styleState);
     return;
   }
 
@@ -216,8 +245,9 @@ function bindProps(
   props: Record<string, unknown>,
   ctx: Context,
   isSvg: boolean,
-): void {
+): ((node: Element) => void) | null {
   let refCallback: ((node: Element) => void) | null = null;
+  const onError = (err: unknown) => dispatchContextError(ctx, err);
 
   for (const [key, rawValue] of Object.entries(props)) {
     if (key === "children" || key === "key") {
@@ -240,20 +270,22 @@ function bindProps(
     }
 
     if (isSignal(rawValue)) {
-      const prevStyleKeys = key === "style" ? new Set<string>() : undefined;
+      const styleState: StyleState | undefined =
+        key === "style" ? { prevKeys: new Set(), wasString: false } : undefined;
       const dispose = effect(() => {
-        applyProp(el, key, rawValue.get(), isSvg, prevStyleKeys);
-      });
+        applyProp(el, key, rawValue.get(), isSvg, styleState);
+      }, onError);
       ctx.defer(dispose);
       continue;
     }
 
     if (typeof rawValue === "function") {
       const getter = rawValue as () => unknown;
-      const prevStyleKeys = key === "style" ? new Set<string>() : undefined;
+      const styleState: StyleState | undefined =
+        key === "style" ? { prevKeys: new Set(), wasString: false } : undefined;
       const dispose = effect(() => {
-        applyProp(el, key, getter(), isSvg, prevStyleKeys);
-      });
+        applyProp(el, key, getter(), isSvg, styleState);
+      }, onError);
       ctx.defer(dispose);
       continue;
     }
@@ -261,9 +293,7 @@ function bindProps(
     applyProp(el, key, rawValue, isSvg);
   }
 
-  if (refCallback !== null) {
-    refCallback(el);
-  }
+  return refCallback;
 }
 
 export function removeNodes(nodes: Node[]): void {
@@ -285,6 +315,27 @@ export function insertNodesBefore(
   }
 }
 
+function appendChildInto(
+  parent: Element,
+  child: ChildValue,
+  ctx: Context,
+  isSvg: boolean,
+): void {
+  if (child == null || typeof child === "boolean") {
+    return;
+  }
+  if (Array.isArray(child)) {
+    for (let i = 0; i < child.length; i += 1) {
+      appendChildInto(parent, child[i], ctx, isSvg);
+    }
+    return;
+  }
+  const nodes = materializeChild(child, ctx, isSvg);
+  for (let i = 0; i < nodes.length; i += 1) {
+    parent.appendChild(nodes[i]);
+  }
+}
+
 /**
  * Materializes any JSX child into an array of concrete DOM nodes,
  * binding all reactive updates and child component lifecycles to `ctx`.
@@ -294,46 +345,52 @@ export function materializeChild(
   ctx: Context,
   isSvg: boolean,
 ): Node[] {
-  if (child == null || typeof child === "boolean") {
-    return [];
-  }
-
-  if (typeof child === "string" || typeof child === "number") {
-    return [document.createTextNode(String(child))];
-  }
-
-  if (Array.isArray(child)) {
-    const out: Node[] = [];
-    for (let i = 0; i < child.length; i += 1) {
-      const nested = materializeChild(child[i], ctx, isSvg);
-      for (let j = 0; j < nested.length; j += 1) {
-        out.push(nested[j]);
-      }
+  const prevIsSvg = currentIsSvg;
+  currentIsSvg = isSvg;
+  try {
+    if (child == null || typeof child === "boolean") {
+      return [];
     }
-    return out;
-  }
 
-  if (isSignal(child)) {
-    return materializeReactive(() => child.get() as ChildValue, ctx, isSvg);
-  }
+    if (typeof child === "string" || typeof child === "number") {
+      return [document.createTextNode(String(child))];
+    }
 
-  if (typeof child === "function") {
-    return materializeReactive(child as () => ChildValue, ctx, isSvg);
-  }
+    if (Array.isArray(child)) {
+      const out: Node[] = [];
+      for (let i = 0; i < child.length; i += 1) {
+        const nested = materializeChild(child[i], ctx, isSvg);
+        for (let j = 0; j < nested.length; j += 1) {
+          out.push(nested[j]);
+        }
+      }
+      return out;
+    }
 
-  if (isJSXElement(child)) {
-    return materializeElement(child, ctx, isSvg);
-  }
+    if (isSignal(child)) {
+      return materializeReactive(() => child.get() as ChildValue, ctx, isSvg);
+    }
 
-  if (child instanceof DocumentFragment) {
-    return Array.from(child.childNodes);
-  }
+    if (typeof child === "function") {
+      return materializeReactive(child as () => ChildValue, ctx, isSvg);
+    }
 
-  if (child instanceof Node) {
-    return [child];
-  }
+    if (isJSXElement(child)) {
+      return materializeElement(child, ctx, isSvg);
+    }
 
-  return [document.createTextNode(String(child))];
+    if (child instanceof DocumentFragment) {
+      return Array.from(child.childNodes);
+    }
+
+    if (child instanceof Node) {
+      return [child];
+    }
+
+    return [document.createTextNode(String(child))];
+  } finally {
+    currentIsSvg = prevIsSvg;
+  }
 }
 
 function materializeElement(
@@ -349,8 +406,13 @@ function materializeElement(
 
   if (typeof type === "function") {
     const childCtx = ctx.derive();
-    const rendered = untrack(() => type(props, childCtx));
-    return materializeChild(rendered, childCtx, isSvg);
+    try {
+      const rendered = untrack(() => type(props, childCtx));
+      return materializeChild(rendered, childCtx, isSvg);
+    } catch (err) {
+      childCtx.dispose();
+      throw err;
+    }
   }
 
   const nextIsSvg = isSvg || type === "svg";
@@ -358,14 +420,28 @@ function materializeElement(
     ? document.createElementNS(SVG_NS, type)
     : document.createElement(type);
 
-  bindProps(el, props, ctx, nextIsSvg);
+  const refCallback = bindProps(el, props, ctx, nextIsSvg);
 
   if (props.children !== undefined) {
     const childIsSvg = type === "foreignObject" ? false : nextIsSvg;
-    const childNodes = materializeChild(props.children as ChildValue, ctx, childIsSvg);
-    for (let i = 0; i < childNodes.length; i += 1) {
-      el.appendChild(childNodes[i]);
-    }
+    // Append each child immediately so subsequent sibling refs that mutate
+    // signals see live anchor parentNodes on earlier reactive siblings.
+    appendChildInto(el, props.children as ChildValue, ctx, childIsSvg);
+  }
+
+  // Re-sync <select value> after its <option> children have been appended.
+  if (!nextIsSvg && el instanceof HTMLSelectElement && "value" in props) {
+    const rawVal = props.value;
+    const resolvedVal = isSignal(rawVal)
+      ? rawVal.peek()
+      : typeof rawVal === "function"
+        ? untrack(rawVal as () => unknown)
+        : rawVal;
+    applyProp(el, "value", resolvedVal, false);
+  }
+
+  if (refCallback !== null) {
+    untrack(() => refCallback(el));
   }
 
   return [el];
@@ -386,6 +462,13 @@ function materializeReactive(
       currentBranchCtx.dispose();
       currentBranchCtx = null;
     }
+  };
+
+  const onError = (err: unknown) => {
+    if (!initialized) {
+      return false;
+    }
+    return dispatchContextError(ctx, err);
   };
 
   const disposeEffect = effect(() => {
@@ -418,8 +501,13 @@ function materializeReactive(
       currentNodes = [document.createTextNode(String(value))];
     } else {
       const branchCtx = ctx.derive();
-      currentBranchCtx = branchCtx;
-      currentNodes = untrack(() => materializeChild(value, branchCtx, isSvg));
+      try {
+        currentNodes = untrack(() => materializeChild(value, branchCtx, isSvg));
+        currentBranchCtx = branchCtx;
+      } catch (err) {
+        untrack(() => branchCtx.dispose());
+        throw err;
+      }
     }
 
     if (initialized && anchor.parentNode !== null) {
@@ -430,7 +518,7 @@ function materializeReactive(
         untrack(() => flushContextMounts(currentBranchCtx!));
       }
     }
-  });
+  }, onError);
 
   initialized = true;
 
@@ -453,22 +541,28 @@ export function mount(
 ): () => void {
   const rootCtx = createRootContext();
   const isSvg = container.namespaceURI === SVG_NS;
+  let nodes: Node[] = [];
 
-  let nodes: Node[];
-  if (typeof root === "function") {
-    const appCtx = rootCtx.derive();
-    const rendered = untrack(() =>
-      (root as Component<Record<string, never>>)({}, appCtx),
-    );
-    nodes = materializeChild(rendered, appCtx, isSvg);
-  } else {
-    nodes = materializeChild(root as ChildValue, rootCtx, isSvg);
-  }
+  try {
+    if (typeof root === "function") {
+      const appCtx = rootCtx.derive();
+      const rendered = untrack(() =>
+        (root as Component<Record<string, never>>)({}, appCtx),
+      );
+      nodes = materializeChild(rendered, appCtx, isSvg);
+    } else {
+      nodes = materializeChild(root as ChildValue, rootCtx, isSvg);
+    }
 
-  for (let i = 0; i < nodes.length; i += 1) {
-    container.appendChild(nodes[i]);
+    for (let i = 0; i < nodes.length; i += 1) {
+      container.appendChild(nodes[i]);
+    }
+    flushContextMounts(rootCtx);
+  } catch (err) {
+    rootCtx.dispose();
+    removeNodes(nodes);
+    throw err;
   }
-  flushContextMounts(rootCtx);
 
   return () => {
     rootCtx.dispose();

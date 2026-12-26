@@ -32,6 +32,8 @@ export interface Context {
   ): Resource<T>;
 }
 
+type ErrorHandler = (err: unknown) => boolean;
+
 function runSafely(fn: () => void, label: string): void {
   try {
     fn();
@@ -46,6 +48,7 @@ class ContextImpl implements Context {
   private readonly children = new Set<ContextImpl>();
   private readonly defers: Array<() => void> = [];
   private readonly mountCallbacks: Array<() => void> = [];
+  private errorHandler: ErrorHandler | null = null;
   private mounted = false;
   private disposed = false;
 
@@ -82,6 +85,23 @@ class ContextImpl implements Context {
       return;
     }
     this.mountCallbacks.push(fn);
+  }
+
+  /** @internal Registers an error boundary handler on this context. */
+  _setErrorHandler(handler: ErrorHandler): void {
+    this.errorHandler = handler;
+  }
+
+  /** @internal Dispatches an error to the nearest ancestor error boundary. */
+  _handleError(err: unknown): boolean {
+    let cur: ContextImpl | null = this;
+    while (cur !== null) {
+      if (cur.errorHandler !== null && !cur.disposed) {
+        return cur.errorHandler(err);
+      }
+      cur = cur.parent;
+    }
+    return false;
   }
 
   /** @internal Called by DOM runtime right after nodes are attached to the live DOM. */
@@ -160,6 +180,9 @@ class ContextImpl implements Context {
     };
 
     const invoke = (value: T): void => {
+      if (this.disposed) {
+        return;
+      }
       flushCleanups();
       const myToken = ++runToken;
       const onCleanup = (fn: () => void): void => {
@@ -173,6 +196,9 @@ class ContextImpl implements Context {
     };
 
     const disposeEffect = effect(() => {
+      if (this.disposed) {
+        return;
+      }
       const nextValue = derived.get();
       if (!initialized) {
         initialized = true;
@@ -315,4 +341,19 @@ export function flushContextMounts(ctx: Context): void {
   if (ctx instanceof ContextImpl) {
     ctx._flushMounts();
   }
+}
+
+/** @internal */
+export function setContextErrorHandler(ctx: Context, handler: ErrorHandler): void {
+  if (ctx instanceof ContextImpl) {
+    ctx._setErrorHandler(handler);
+  }
+}
+
+/** @internal */
+export function dispatchContextError(ctx: Context, err: unknown): boolean {
+  if (ctx instanceof ContextImpl) {
+    return ctx._handleError(err);
+  }
+  return false;
 }

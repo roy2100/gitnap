@@ -1,12 +1,17 @@
-import { flushContextMounts, type Context } from "./context";
+import {
+  flushContextMounts,
+  setContextErrorHandler,
+  type Context,
+} from "./context";
 import {
   insertNodesBefore,
+  isInSvgContext,
   materializeChild,
   removeNodes,
   SVG_NS,
   type ChildValue,
 } from "./dom";
-import { effect, signal, untrack } from "./signal";
+import { batch, effect, signal, untrack } from "./signal";
 
 export interface ErrorBoundaryProps {
   fallback: (err: Error, reset: () => void) => ChildValue;
@@ -21,13 +26,18 @@ export function ErrorBoundary(
   const anchor = document.createComment("error-boundary");
   fragment.appendChild(anchor);
 
+  const initialIsSvg = isInSvgContext();
   const attempt = signal(0);
+  const caughtError = signal<Error | null>(null);
   let currentNodes: Node[] = [];
   let currentCtx: Context | null = null;
   let initialized = false;
 
   const reset = (): void => {
-    attempt.update((n) => n + 1);
+    batch(() => {
+      caughtError.set(null);
+      attempt.update((n) => n + 1);
+    });
   };
 
   const disposeCurrent = (): void => {
@@ -41,32 +51,55 @@ export function ErrorBoundary(
 
   const disposeEffect = effect(() => {
     attempt.get();
-    disposeCurrent();
+    const asyncErr = caughtError.get();
+
+    untrack(() => disposeCurrent());
 
     const parent = initialized ? anchor.parentNode : fragment;
-    const isSvg = parent instanceof Element && parent.namespaceURI === SVG_NS;
+    const isSvg =
+      parent instanceof Element ? parent.namespaceURI === SVG_NS : initialIsSvg;
 
-    const tryCtx = ctx.derive();
-    try {
-      const nodes = untrack(() => materializeChild(props.children, tryCtx, isSvg));
-      currentCtx = tryCtx;
-      currentNodes = nodes;
-    } catch (thrown) {
-      // Immediately dispose partially initialized subtree to prevent leaks.
-      tryCtx.dispose();
-      const err = thrown instanceof Error ? thrown : new Error(String(thrown));
+    if (asyncErr !== null) {
       const fbCtx = ctx.derive();
       currentCtx = fbCtx;
       currentNodes = untrack(() =>
-        materializeChild(props.fallback(err, reset), fbCtx, isSvg),
+        materializeChild(props.fallback(asyncErr, reset), fbCtx, isSvg),
       );
+    } else {
+      const tryCtx = ctx.derive();
+      setContextErrorHandler(tryCtx, (thrown) => {
+        const err = thrown instanceof Error ? thrown : new Error(String(thrown));
+        // Ignore if this tryCtx is already stale/disposed.
+        if (currentCtx !== tryCtx) {
+          return false;
+        }
+        caughtError.set(err);
+        return true;
+      });
+
+      try {
+        const nodes = untrack(() =>
+          materializeChild(props.children, tryCtx, isSvg),
+        );
+        currentCtx = tryCtx;
+        currentNodes = nodes;
+      } catch (thrown) {
+        // Immediately dispose partially initialized subtree to prevent leaks.
+        untrack(() => tryCtx.dispose());
+        const err = thrown instanceof Error ? thrown : new Error(String(thrown));
+        const fbCtx = ctx.derive();
+        currentCtx = fbCtx;
+        currentNodes = untrack(() =>
+          materializeChild(props.fallback(err, reset), fbCtx, isSvg),
+        );
+      }
     }
 
     if (parent !== null && currentNodes.length > 0) {
       insertNodesBefore(parent, currentNodes, anchor);
     }
     if (initialized && currentCtx !== null) {
-      flushContextMounts(currentCtx);
+      untrack(() => flushContextMounts(currentCtx!));
     }
   });
 
@@ -75,6 +108,9 @@ export function ErrorBoundary(
   ctx.defer(() => {
     disposeEffect();
     disposeCurrent();
+    if (anchor.parentNode !== null) {
+      anchor.parentNode.removeChild(anchor);
+    }
   });
 
   return fragment;

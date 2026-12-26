@@ -71,21 +71,36 @@ function flushPendingEffects(): void {
   }
   isFlushing = true;
   let iterations = 0;
+  let firstError: unknown = undefined;
+  let hasError = false;
   try {
     while (pendingEffects.size > 0) {
       iterations += 1;
       if (iterations > MAX_FLUSH_ITERATIONS) {
+        for (const eff of pendingEffects) {
+          eff.state = "clean";
+        }
         pendingEffects.clear();
         throw new Error("underreact: infinite reactive update cycle detected");
       }
       const batchToRun = Array.from(pendingEffects);
       pendingEffects.clear();
       for (const eff of batchToRun) {
-        eff.runIfNeeded();
+        try {
+          eff.runIfNeeded();
+        } catch (err) {
+          if (!hasError) {
+            hasError = true;
+            firstError = err;
+          }
+        }
       }
     }
   } finally {
     isFlushing = false;
+  }
+  if (hasError) {
+    throw firstError;
   }
 }
 
@@ -154,6 +169,8 @@ class ComputedNode<T> implements ReadonlySignal<T>, SourceNode, ObserverNode {
   private readonly fn: () => T;
   private value!: T;
   private hasValue = false;
+  private hasError = false;
+  private errorValue: unknown = undefined;
   private watched = false;
   private computing = false;
 
@@ -167,13 +184,22 @@ class ComputedNode<T> implements ReadonlySignal<T>, SourceNode, ObserverNode {
   }
 
   get(): T {
-    this.refresh();
-    trackSource(this);
+    try {
+      this.refresh();
+    } finally {
+      trackSource(this);
+    }
+    if (this.hasError) {
+      throw this.errorValue;
+    }
     return this.value;
   }
 
   peek(): T {
     this.refresh();
+    if (this.hasError) {
+      throw this.errorValue;
+    }
     return this.value;
   }
 
@@ -221,7 +247,7 @@ class ComputedNode<T> implements ReadonlySignal<T>, SourceNode, ObserverNode {
     if (this.watched && this.state === "clean") {
       return;
     }
-    if (this.hasValue && (!this.watched || this.state === "check")) {
+    if ((this.hasValue || this.hasError) && (!this.watched || this.state === "check")) {
       if (!hasSourceChanged(this)) {
         this.state = "clean";
         return;
@@ -237,9 +263,14 @@ class ComputedNode<T> implements ReadonlySignal<T>, SourceNode, ObserverNode {
     const prevObserver = activeObserver;
     activeObserver = this;
     this.computing = true;
-    let nextValue: T;
+    let nextValue!: T;
+    let threw = false;
+    let thrownErr: unknown = undefined;
     try {
       nextValue = this.fn();
+    } catch (err) {
+      threw = true;
+      thrownErr = err;
     } finally {
       this.computing = false;
       activeObserver = prevObserver;
@@ -257,9 +288,20 @@ class ComputedNode<T> implements ReadonlySignal<T>, SourceNode, ObserverNode {
       }
     }
 
-    if (!this.hasValue || !Object.is(this.value, nextValue)) {
+    if (threw) {
+      this.hasValue = false;
+      this.hasError = true;
+      this.errorValue = thrownErr;
+      this.version += 1;
+      this.state = "clean";
+      throw thrownErr;
+    }
+
+    if (this.hasError || !this.hasValue || !Object.is(this.value, nextValue)) {
       this.value = nextValue;
       this.hasValue = true;
+      this.hasError = false;
+      this.errorValue = undefined;
       this.version += 1;
     }
     this.state = "clean";
@@ -268,12 +310,14 @@ class ComputedNode<T> implements ReadonlySignal<T>, SourceNode, ObserverNode {
 
 class EffectNode implements ObserverNode {
   private readonly fn: () => void;
+  private readonly onError?: (err: unknown) => boolean;
   private disposed = false;
   state: NodeState = "dirty";
   readonly sources = new Map<SourceNode, number>();
 
-  constructor(fn: () => void) {
+  constructor(fn: () => void, onError?: (err: unknown) => boolean) {
     this.fn = fn;
+    this.onError = onError;
   }
 
   notify(nextState: "check" | "dirty"): void {
@@ -294,9 +338,21 @@ class EffectNode implements ObserverNode {
     if (this.disposed || this.state === "clean") {
       return;
     }
-    if (this.state === "check" && !hasSourceChanged(this)) {
-      this.state = "clean";
-      return;
+    if (this.state === "check") {
+      let changed: boolean;
+      try {
+        changed = hasSourceChanged(this);
+      } catch (err) {
+        this.state = "clean";
+        if (this.onError && this.onError(err)) {
+          return;
+        }
+        throw err;
+      }
+      if (!changed) {
+        this.state = "clean";
+        return;
+      }
     }
     this.run();
   }
@@ -307,11 +363,19 @@ class EffectNode implements ObserverNode {
     }
     const prevSources = new Set(this.sources.keys());
     this.sources.clear();
+    // Mark clean before execution so re-entrant writes to our own dependencies
+    // can transition state back to dirty/check and schedule another run.
+    this.state = "clean";
 
     const prevObserver = activeObserver;
     activeObserver = this;
+    let threw = false;
+    let thrownErr: unknown = undefined;
     try {
       this.fn();
+    } catch (err) {
+      threw = true;
+      thrownErr = err;
     } finally {
       activeObserver = prevObserver;
       if (this.disposed) {
@@ -330,8 +394,14 @@ class EffectNode implements ObserverNode {
             oldSource.removeObserver(this);
           }
         }
-        this.state = "clean";
       }
+    }
+
+    if (threw) {
+      if (this.onError && this.onError(thrownErr)) {
+        return;
+      }
+      throw thrownErr;
     }
   }
 
@@ -340,6 +410,7 @@ class EffectNode implements ObserverNode {
       return;
     }
     this.disposed = true;
+    this.state = "clean";
     pendingEffects.delete(this);
     for (const source of this.sources.keys()) {
       source.removeObserver(this);
@@ -360,8 +431,16 @@ export function computed<T>(fn: () => T): ReadonlySignal<T> {
  * Internal reactive effect primitive used by `Context.watch` and DOM bindings.
  * Not part of the public API; user code must bind effects through `ctx.watch`.
  */
-export function effect(fn: () => void): () => void {
-  const node = new EffectNode(fn);
-  node.run();
+export function effect(
+  fn: () => void,
+  onError?: (err: unknown) => boolean,
+): () => void {
+  const node = new EffectNode(fn, onError);
+  try {
+    node.run();
+  } catch (err) {
+    node.dispose();
+    throw err;
+  }
   return () => node.dispose();
 }

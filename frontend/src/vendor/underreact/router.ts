@@ -52,7 +52,11 @@ export function matchRoute(
   for (let i = 0; i < patParts.length; i += 1) {
     const seg = patParts[i];
     if (seg.startsWith(":")) {
-      params[seg.slice(1)] = decodeURIComponent(pathParts[i]);
+      try {
+        params[seg.slice(1)] = decodeURIComponent(pathParts[i]);
+      } catch {
+        return null;
+      }
     } else if (seg !== pathParts[i]) {
       return null;
     }
@@ -76,13 +80,16 @@ export function createRouter(options?: {
   function navigate(path: string, navOpts?: { mode?: "hash" | "memory" }): void {
     const next = normalizePath(path);
     const mode = navOpts?.mode ?? activeMode;
-    routeSignal.set(next);
     if (mode === "hash" && typeof window !== "undefined") {
       const targetHash = `#${next}`;
       if (window.location.hash !== targetHash) {
         window.location.hash = targetHash;
       }
+      // Read back browser-encoded hash so hashchange won't trigger a duplicate mount.
+      routeSignal.set(readHashPath());
+      return;
     }
+    routeSignal.set(next);
   }
 
   function Router(props: RouterProps, ctx: Context): JSX.Element {
