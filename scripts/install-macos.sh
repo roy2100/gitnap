@@ -5,13 +5,14 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_NAME="GitNap.app"
 SOURCE_APP="${ROOT_DIR}/bin/${APP_NAME}"
 DEST_DIR="/Applications"
+SKIP_BUILD=false
 
 usage() {
   cat <<EOF
-Usage: $(basename "$0") [--user]
+Usage: $(basename "$0") [--user] [--no-build]
 
-Builds ${APP_NAME} with wails3 and installs it to /Applications (default)
-or ~/Applications when --user is specified.
+Builds ${APP_NAME} via scripts/build-macos.sh and installs it to /Applications
+(default) or ~/Applications when --user is specified.
 EOF
 }
 
@@ -19,6 +20,9 @@ for arg in "$@"; do
   case "$arg" in
     --user)
       DEST_DIR="${HOME}/Applications"
+      ;;
+    --no-build)
+      SKIP_BUILD=true
       ;;
     -h|--help)
       usage
@@ -32,19 +36,12 @@ for arg in "$@"; do
   esac
 done
 
-GOPATH_BIN="$(go env GOPATH)/bin"
-export PATH="${GOPATH_BIN}:${PATH}"
-
-if ! command -v wails3 >/dev/null 2>&1; then
-  echo "Error: wails3 CLI not found. Install with:" >&2
-  echo "  go install github.com/wailsapp/wails/v3/cmd/wails3@latest" >&2
-  exit 1
-fi
-
 cd "${ROOT_DIR}"
 
-echo "Building ${APP_NAME}..."
-wails3 package
+if [[ "${SKIP_BUILD}" == "false" ]]; then
+  echo "Building ${APP_NAME}..."
+  "${ROOT_DIR}/scripts/build-macos.sh"
+fi
 
 if [ ! -d "${SOURCE_APP}" ]; then
   echo "Error: expected app bundle at ${SOURCE_APP}" >&2

@@ -2,7 +2,9 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SHELL_DIR="${MACWEBSHELL_DIR:-${ROOT_DIR}/../macwebshell}"
 APP_NAME="GitNap"
+BUNDLE_ID="com.roy2100.gitnap"
 BIN_DIR="${ROOT_DIR}/bin"
 CONFIG_YML="${ROOT_DIR}/build/config.yml"
 INFO_PLIST="${ROOT_DIR}/build/darwin/Info.plist"
@@ -23,12 +25,12 @@ Usage: $(basename "$0") <version|patch|minor|major> [options]
 Automates the macOS Universal release workflow for ${APP_NAME}:
   1. Validates git state and required tools
   2. Bumps version in build/config.yml and Darwin Info.plist files
-  3. Runs frontend typecheck/build and Go unit tests
+  3. Runs frontend typecheck/check:jsx/tests/build and Go unit tests
   4. Builds macOS Universal (.app, .dmg, .zip) and verifies arch/codesign/checksums
   5. Commits, tags, pushes, and publishes a GitHub Release via gh
 
 Arguments:
-  <version>           Explicit semver (e.g. 0.1.2 or v0.1.2)
+  <version>           Explicit semver (e.g. 0.4.0 or v0.4.0)
   patch|minor|major   Increment the current version in build/config.yml
 
 Options:
@@ -103,8 +105,10 @@ if [[ -n "${NOTES_FILE}" && ! -f "${NOTES_FILE}" ]]; then
   exit 1
 fi
 
-GOPATH_BIN="$(go env GOPATH)/bin"
-export PATH="${GOPATH_BIN}:${PATH}"
+if [[ ! -x "${SHELL_DIR}/scripts/bundle-app.sh" ]]; then
+  echo "Error: bundle-app.sh not found at ${SHELL_DIR}/scripts/bundle-app.sh" >&2
+  exit 1
+fi
 
 require_cmd() {
   if ! command -v "$1" >/dev/null 2>&1; then
@@ -113,7 +117,7 @@ require_cmd() {
   fi
 }
 
-for cmd in git go pnpm wails3 lipo codesign ditto shasum /usr/libexec/PlistBuddy perl; do
+for cmd in git go pnpm swift lipo codesign ditto hdiutil shasum /usr/libexec/PlistBuddy perl; do
   require_cmd "${cmd}"
 done
 if [[ "${BUILD_ONLY}" == "false" ]]; then
@@ -145,7 +149,7 @@ if [[ "${BUILD_ONLY}" == "true" ]]; then
   TARGET_VERSION="${CURRENT_VERSION}"
 else
   if [[ -z "${VERSION_ARG}" ]]; then
-    echo "Error: missing version argument (e.g. patch, minor, major, or 0.1.2)." >&2
+    echo "Error: missing version argument (e.g. patch, minor, major, or 0.4.0)." >&2
     usage >&2
     exit 1
   fi
@@ -223,7 +227,7 @@ ${commits_section}
 
 ${compare_line}
 
-### Installation (macOS 12+, Apple Silicon & Intel)
+### Installation (macOS 13+, Apple Silicon & Intel)
 
 1. Download \`${DMG_NAME}\` (or \`.zip\`), open it, and drag \`${APP_NAME}.app\` into \`/Applications\`.
 2. Because this build is ad-hoc signed (not notarized with an Apple Developer ID), macOS Gatekeeper may warn on first launch. Run:
@@ -265,28 +269,60 @@ if [[ "${BUILD_ONLY}" == "false" ]]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${TARGET_VERSION}" "${INFO_DEV_PLIST}"
 fi
 
-# 2. Frontend typecheck/build and Go tests
-echo "==> Running frontend typecheck, production build, and Go tests..."
-(cd "${ROOT_DIR}/frontend" && pnpm exec tsc --noEmit && pnpm build)
+# 2. Frontend typecheck/lint/tests/build and Go tests
+echo "==> Running frontend typecheck, JSX check, tests, production build, and Go tests..."
+(cd "${ROOT_DIR}/frontend" && pnpm run typecheck && pnpm run check:jsx && pnpm test && pnpm build)
 go test -count=1 ./...
 
-# 3. Build macOS Universal .app, .dmg, .zip, and checksums
+# 3. Build macOS Universal Go core + Swift shell, .app, .dmg, .zip, and checksums
 echo "==> Building macOS Universal .app and .dmg..."
-rm -f "${BIN_DIR}/${APP_NAME}.dmg" "${BIN_DIR}/${DMG_NAME}" "${BIN_DIR}/${ZIP_NAME}" "${BIN_DIR}/checksums.txt"
-wails3 task darwin:package:universal
-wails3 task darwin:create:dmg
+mkdir -p "${BIN_DIR}"
+rm -f "${BIN_DIR}/${APP_NAME}.dmg" "${BIN_DIR}/${DMG_NAME}" "${BIN_DIR}/${ZIP_NAME}" "${BIN_DIR}/checksums.txt" \
+      "${BIN_DIR}/gitnap-core-arm64" "${BIN_DIR}/gitnap-core-amd64" "${BIN_DIR}/gitnap-core"
 
-cp "${BIN_DIR}/${APP_NAME}.dmg" "${BIN_DIR}/${DMG_NAME}"
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags="-w -s" -o "${BIN_DIR}/gitnap-core-arm64" .
+CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags="-w -s" -o "${BIN_DIR}/gitnap-core-amd64" .
+lipo -create -output "${BIN_DIR}/gitnap-core" "${BIN_DIR}/gitnap-core-arm64" "${BIN_DIR}/gitnap-core-amd64"
+rm -f "${BIN_DIR}/gitnap-core-arm64" "${BIN_DIR}/gitnap-core-amd64"
+
+(cd "${ROOT_DIR}/macos" && swift build -c release --arch arm64 --arch x86_64)
+SWIFT_BIN="$(cd "${ROOT_DIR}/macos" && swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/${APP_NAME}"
+
+"${SHELL_DIR}/scripts/bundle-app.sh" \
+  --name "${APP_NAME}" \
+  --bundle-id "${BUNDLE_ID}" \
+  --version "${TARGET_VERSION}" \
+  --binary "${SWIFT_BIN}" \
+  --extra-bin "${BIN_DIR}/gitnap-core" \
+  --frontend "${ROOT_DIR}/frontend/dist" \
+  --icon "${ROOT_DIR}/build/darwin/icons.icns" \
+  --out "${BIN_DIR}/${APP_NAME}.app"
+
+DMG_STAGE="$(mktemp -d)"
+cleanup_tmp() {
+  rm -rf "${DMG_STAGE}" "${TMP_NOTES:-}"
+}
+trap cleanup_tmp EXIT
+
+ditto "${BIN_DIR}/${APP_NAME}.app" "${DMG_STAGE}/${APP_NAME}.app"
+ln -s /Applications "${DMG_STAGE}/Applications"
+hdiutil create -volname "${APP_NAME}" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${BIN_DIR}/${DMG_NAME}"
+cp "${BIN_DIR}/${DMG_NAME}" "${BIN_DIR}/${APP_NAME}.dmg"
+
 ditto -c -k --sequesterRsrc --keepParent "${BIN_DIR}/${APP_NAME}.app" "${BIN_DIR}/${ZIP_NAME}"
 (cd "${BIN_DIR}" && shasum -a 256 "${DMG_NAME}" "${ZIP_NAME}" > checksums.txt)
 
 # 4. Verify artifacts
-echo "==> Verifying Universal binary, signature, plist version, and checksums..."
-ARCHS="$(lipo -archs "${BIN_DIR}/${APP_NAME}.app/Contents/MacOS/${APP_NAME}")"
-if [[ "${ARCHS}" != *"x86_64"* || "${ARCHS}" != *"arm64"* ]]; then
-  echo "Error: expected universal binary (x86_64 + arm64), got: ${ARCHS}" >&2
-  exit 1
-fi
+echo "==> Verifying Universal binaries, signature, plist version, and checksums..."
+for bin_path in \
+  "${BIN_DIR}/${APP_NAME}.app/Contents/MacOS/${APP_NAME}" \
+  "${BIN_DIR}/${APP_NAME}.app/Contents/MacOS/gitnap-core"; do
+  ARCHS="$(lipo -archs "${bin_path}")"
+  if [[ "${ARCHS}" != *"x86_64"* || "${ARCHS}" != *"arm64"* ]]; then
+    echo "Error: expected universal binary (x86_64 + arm64) for ${bin_path}, got: ${ARCHS}" >&2
+    exit 1
+  fi
+done
 codesign --verify --deep --strict "${BIN_DIR}/${APP_NAME}.app"
 BUNDLED_VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${BIN_DIR}/${APP_NAME}.app/Contents/Info.plist")"
 if [[ "${BUNDLED_VERSION}" != "${TARGET_VERSION}" ]]; then
@@ -303,7 +339,6 @@ fi
 
 # 5. Generate release notes BEFORE committing the version bump so commit log stays clean
 TMP_NOTES="$(mktemp)"
-trap 'rm -f "${TMP_NOTES}"' EXIT
 if [[ -n "${NOTES_FILE}" ]]; then
   cp "${NOTES_FILE}" "${TMP_NOTES}"
 else
