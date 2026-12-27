@@ -1,4 +1,5 @@
 import {
+  dispatchContextError,
   flushContextMounts,
   setContextErrorHandler,
   type Context,
@@ -6,9 +7,9 @@ import {
 import {
   insertNodesBefore,
   isInSvgContext,
+  isSvgParent,
   materializeChild,
   removeNodes,
-  SVG_NS,
   type ChildValue,
 } from "./dom";
 import { batch, effect, signal, untrack } from "./signal";
@@ -49,6 +50,29 @@ export function ErrorBoundary(
     currentNodes = [];
   };
 
+  const renderFallback = (err: Error, isSvg: boolean): void => {
+    const fbCtx = ctx.derive();
+    try {
+      const nodes = untrack(() =>
+        materializeChild(props.fallback(err, reset), fbCtx, isSvg),
+      );
+      currentCtx = fbCtx;
+      currentNodes = nodes;
+    } catch (fbErr) {
+      untrack(() => fbCtx.dispose());
+      currentCtx = null;
+      currentNodes = [];
+      throw fbErr;
+    }
+  };
+
+  const onBoundaryError = (err: unknown): boolean => {
+    if (!initialized) {
+      return false;
+    }
+    return dispatchContextError(ctx, err);
+  };
+
   const disposeEffect = effect(() => {
     attempt.get();
     const asyncErr = caughtError.get();
@@ -56,15 +80,10 @@ export function ErrorBoundary(
     untrack(() => disposeCurrent());
 
     const parent = initialized ? anchor.parentNode : fragment;
-    const isSvg =
-      parent instanceof Element ? parent.namespaceURI === SVG_NS : initialIsSvg;
+    const isSvg = isSvgParent(parent, initialIsSvg);
 
     if (asyncErr !== null) {
-      const fbCtx = ctx.derive();
-      currentCtx = fbCtx;
-      currentNodes = untrack(() =>
-        materializeChild(props.fallback(asyncErr, reset), fbCtx, isSvg),
-      );
+      renderFallback(asyncErr, isSvg);
     } else {
       const tryCtx = ctx.derive();
       setContextErrorHandler(tryCtx, (thrown) => {
@@ -87,11 +106,7 @@ export function ErrorBoundary(
         // Immediately dispose partially initialized subtree to prevent leaks.
         untrack(() => tryCtx.dispose());
         const err = thrown instanceof Error ? thrown : new Error(String(thrown));
-        const fbCtx = ctx.derive();
-        currentCtx = fbCtx;
-        currentNodes = untrack(() =>
-          materializeChild(props.fallback(err, reset), fbCtx, isSvg),
-        );
+        renderFallback(err, isSvg);
       }
     }
 
@@ -101,7 +116,7 @@ export function ErrorBoundary(
     if (initialized && currentCtx !== null) {
       untrack(() => flushContextMounts(currentCtx!));
     }
-  });
+  }, onBoundaryError);
 
   initialized = true;
 

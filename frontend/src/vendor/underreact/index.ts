@@ -2,9 +2,12 @@ export {
   signal,
   computed,
   batch,
+  untrack,
   isSignal,
+  read,
   type Signal,
   type ReadonlySignal,
+  type MaybeReactive,
 } from "./signal";
 
 export {
@@ -28,8 +31,10 @@ export {
   navigate,
   currentRoute,
   matchRoute,
+  type RouterMode,
+  type NavigateOptions,
   type RouteDefinition,
   type RouterProps,
   type RouterInstance,
 } from "./router";
-export { Fragment } from "./jsx-runtime";
+export { Fragment, createElement, type EventHandler } from "./jsx-runtime";

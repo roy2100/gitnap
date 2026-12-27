@@ -5,9 +5,10 @@ import {
 } from "./context";
 import {
   isInSvgContext,
+  isSvgParent,
   materializeChild,
   removeNodes,
-  SVG_NS,
+  syncControlledSelect,
   type ChildValue,
   type JSXElement,
 } from "./dom";
@@ -83,16 +84,23 @@ export function For<T>(props: ForProps<T>, ctx: Context): DocumentFragment {
     const items = getItems() ?? [];
     const nextKeys: Array<string | number> = [];
     const nextKeySet = new Set<string | number>();
+    const seenIndex = new Map<string | number, number>();
 
     for (let i = 0; i < items.length; i += 1) {
       const k = props.key(items[i], i);
+      const prevIdx = seenIndex.get(k);
+      if (prevIdx !== undefined) {
+        throw new Error(
+          `underreact: duplicate <For> key "${String(k)}" at indices ${prevIdx} and ${i}`,
+        );
+      }
+      seenIndex.set(k, i);
       nextKeys.push(k);
       nextKeySet.add(k);
     }
 
     const parent = initialized ? anchor.parentNode : fragment;
-    const isSvg =
-      parent instanceof Element ? parent.namespaceURI === SVG_NS : initialIsSvg;
+    const isSvg = isSvgParent(parent, initialIsSvg);
 
     // 1. Prepare all new entries first so a mid-list throw rolls back cleanly
     //    without leaving orphaned entries or corrupting existing rows.
@@ -168,6 +176,15 @@ export function For<T>(props: ForProps<T>, ctx: Context): DocumentFragment {
       entry.item.set(items[i]);
 
       if (parent !== null) {
+        // Fast path: row is already mounted in the exact expected position.
+        if (
+          entry.startAnchor.parentNode === parent &&
+          entry.endAnchor.parentNode === parent &&
+          entry.endAnchor.nextSibling === cursor
+        ) {
+          cursor = entry.startAnchor;
+          continue;
+        }
         const nodes = collectEntryNodes(entry);
         for (let j = nodes.length - 1; j >= 0; j -= 1) {
           const node = nodes[j];
@@ -181,6 +198,7 @@ export function For<T>(props: ForProps<T>, ctx: Context): DocumentFragment {
     }
 
     orderedKeys = nextKeys;
+    syncControlledSelect(parent);
 
     if (initialized && newlyCreatedEntries.length > 0) {
       untrack(() => {

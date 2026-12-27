@@ -11,16 +11,35 @@ export const ELEMENT_SYMBOL = Symbol.for("underreact.element");
 export const FRAGMENT_SYMBOL = Symbol.for("underreact.fragment");
 
 let currentIsSvg = false;
+const selectValueGetters = new WeakMap<HTMLSelectElement, () => unknown>();
 
 /** @internal Returns whether the runtime is currently materializing inside an SVG subtree. */
 export function isInSvgContext(): boolean {
   return currentIsSvg;
 }
 
+/** @internal Returns whether children appended to `parent` should use the SVG namespace. */
+export function isSvgParent(parent: Node | null, fallback: boolean): boolean {
+  if (parent instanceof Element) {
+    return parent.namespaceURI === SVG_NS && parent.localName !== "foreignObject";
+  }
+  return fallback;
+}
+
+/** @internal Re-syncs a controlled `<select value={...}>` after dynamic child updates. */
+export function syncControlledSelect(parent: Node | null): void {
+  if (parent instanceof HTMLSelectElement) {
+    const getter = selectValueGetters.get(parent);
+    if (getter !== undefined) {
+      applyProp(parent, "value", getter(), false);
+    }
+  }
+}
+
 export type Component<P = Record<string, never>> = (
   props: P,
   ctx: Context,
-) => JSXElement | Node | DocumentFragment | null | undefined;
+) => ChildValue;
 
 export interface JSXElement {
   readonly $$typeof: typeof ELEMENT_SYMBOL;
@@ -113,8 +132,10 @@ function applyStyle(el: Element, value: unknown, styleState?: StyleState): void 
       styleState.wasString = false;
     }
     const styleObj = value as Record<string, string | number | null | undefined>;
+    const entries = Object.entries(styleObj);
     const nextKeys = new Set<string>();
-    for (const [prop, val] of Object.entries(styleObj)) {
+    for (let i = 0; i < entries.length; i += 1) {
+      const [prop, val] = entries[i];
       if (val != null) {
         nextKeys.add(prop);
       }
@@ -128,7 +149,8 @@ function applyStyle(el: Element, value: unknown, styleState?: StyleState): void 
         }
       }
     }
-    for (const [prop, val] of Object.entries(styleObj)) {
+    for (let i = 0; i < entries.length; i += 1) {
+      const [prop, val] = entries[i];
       if (val == null) {
         clearStyleProp(htmlEl, prop);
       } else if (prop.startsWith("--")) {
@@ -247,10 +269,29 @@ function bindProps(
   isSvg: boolean,
 ): ((node: Element) => void) | null {
   let refCallback: ((node: Element) => void) | null = null;
-  const onError = (err: unknown) => dispatchContextError(ctx, err);
+  let onError: ((err: unknown) => boolean) | null = null;
+  const getOnError = () => {
+    if (onError === null) {
+      onError = (err: unknown) => dispatchContextError(ctx, err);
+    }
+    return onError;
+  };
 
-  for (const [key, rawValue] of Object.entries(props)) {
-    if (key === "children" || key === "key") {
+  const entries = Object.entries(props);
+  let lastClassIdx = -1;
+  for (let i = 0; i < entries.length; i += 1) {
+    const k = entries[i][0];
+    if (k === "class" || k === "className") {
+      lastClassIdx = i;
+    }
+  }
+
+  for (let i = 0; i < entries.length; i += 1) {
+    const [key, rawValue] = entries[i];
+    if (key === "children" || key === "key" || key === "__self" || key === "__source") {
+      continue;
+    }
+    if ((key === "class" || key === "className") && i !== lastClassIdx) {
       continue;
     }
     if (key === "ref") {
@@ -274,7 +315,7 @@ function bindProps(
         key === "style" ? { prevKeys: new Set(), wasString: false } : undefined;
       const dispose = effect(() => {
         applyProp(el, key, rawValue.get(), isSvg, styleState);
-      }, onError);
+      }, getOnError());
       ctx.defer(dispose);
       continue;
     }
@@ -285,7 +326,7 @@ function bindProps(
         key === "style" ? { prevKeys: new Set(), wasString: false } : undefined;
       const dispose = effect(() => {
         applyProp(el, key, getter(), isSvg, styleState);
-      }, onError);
+      }, getOnError());
       ctx.defer(dispose);
       continue;
     }
@@ -316,7 +357,7 @@ export function insertNodesBefore(
 }
 
 function appendChildInto(
-  parent: Element,
+  parent: Node,
   child: ChildValue,
   ctx: Context,
   isSvg: boolean,
@@ -328,6 +369,10 @@ function appendChildInto(
     for (let i = 0; i < child.length; i += 1) {
       appendChildInto(parent, child[i], ctx, isSvg);
     }
+    return;
+  }
+  if (isJSXElement(child) && child.type === FRAGMENT_SYMBOL) {
+    appendChildInto(parent, child.props.children as ChildValue, ctx, isSvg);
     return;
   }
   const nodes = materializeChild(child, ctx, isSvg);
@@ -357,14 +402,9 @@ export function materializeChild(
     }
 
     if (Array.isArray(child)) {
-      const out: Node[] = [];
-      for (let i = 0; i < child.length; i += 1) {
-        const nested = materializeChild(child[i], ctx, isSvg);
-        for (let j = 0; j < nested.length; j += 1) {
-          out.push(nested[j]);
-        }
-      }
-      return out;
+      const frag = document.createDocumentFragment();
+      appendChildInto(frag, child, ctx, isSvg);
+      return Array.from(frag.childNodes);
     }
 
     if (isSignal(child)) {
@@ -401,7 +441,9 @@ function materializeElement(
   const { type, props } = element;
 
   if (type === FRAGMENT_SYMBOL) {
-    return materializeChild(props.children as ChildValue, ctx, isSvg);
+    const frag = document.createDocumentFragment();
+    appendChildInto(frag, props.children as ChildValue, ctx, isSvg);
+    return Array.from(frag.childNodes);
   }
 
   if (typeof type === "function") {
@@ -413,6 +455,12 @@ function materializeElement(
       childCtx.dispose();
       throw err;
     }
+  }
+
+  if (props.innerHTML !== undefined && props.children !== undefined) {
+    throw new Error(
+      "underreact: cannot set both innerHTML and children on the same element",
+    );
   }
 
   const nextIsSvg = isSvg || type === "svg";
@@ -429,15 +477,17 @@ function materializeElement(
     appendChildInto(el, props.children as ChildValue, ctx, childIsSvg);
   }
 
-  // Re-sync <select value> after its <option> children have been appended.
+  // Re-sync <select value> after its <option> children have been appended,
+  // and remember how to re-sync when dynamic <option> children update later.
   if (!nextIsSvg && el instanceof HTMLSelectElement && "value" in props) {
     const rawVal = props.value;
-    const resolvedVal = isSignal(rawVal)
-      ? rawVal.peek()
+    const getVal = isSignal(rawVal)
+      ? () => rawVal.peek()
       : typeof rawVal === "function"
-        ? untrack(rawVal as () => unknown)
-        : rawVal;
-    applyProp(el, "value", resolvedVal, false);
+        ? () => untrack(rawVal as () => unknown)
+        : () => rawVal;
+    selectValueGetters.set(el, getVal);
+    applyProp(el, "value", getVal(), false);
   }
 
   if (refCallback !== null) {
@@ -514,6 +564,7 @@ function materializeReactive(
       if (currentNodes.length > 0) {
         insertNodesBefore(anchor.parentNode, currentNodes, anchor);
       }
+      syncControlledSelect(anchor.parentNode);
       if (currentBranchCtx !== null) {
         untrack(() => flushContextMounts(currentBranchCtx!));
       }
@@ -537,7 +588,7 @@ function materializeReactive(
 
 export function mount(
   container: Element,
-  root: Component<Record<string, never>> | JSXElement | ChildValue,
+  root: Component<Record<string, never>> | Exclude<ChildValue, () => ChildValue>,
 ): () => void {
   const rootCtx = createRootContext();
   const isSvg = container.namespaceURI === SVG_NS;
