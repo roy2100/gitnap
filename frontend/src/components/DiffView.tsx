@@ -555,11 +555,7 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
       if (d !== prevDiff) {
         prevDiff = d;
         if (pendingScrollReset) {
-          const container = diffScrollEl.peek();
-          if (container) {
-            container.scrollTop = 0;
-            container.scrollLeft = 0;
-          }
+          diffVirtualizer.resetScroll();
           pendingScrollReset = false;
         }
       }

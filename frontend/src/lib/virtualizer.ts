@@ -26,6 +26,7 @@ export interface ReactiveVirtualizer<
   readonly totalSize: ReadonlySignal<number>;
   readonly measureElement: (node: TItemElement | null | undefined) => void;
   scrollToIndex: Virtualizer<TScrollElement, TItemElement>["scrollToIndex"];
+  resetScroll: () => void;
   measure: () => void;
 }
 
@@ -116,6 +117,16 @@ export function createVirtualizer<
     totalSize,
     measureElement: (node) => instance.measureElement(node ?? null),
     scrollToIndex: (index, options) => instance.scrollToIndex(index, options),
+    resetScroll: () => {
+      instance.scrollOffset = 0;
+      instance.scrollDirection = null;
+      if (currentScrollEl) {
+        currentScrollEl.scrollTop = 0;
+        currentScrollEl.scrollLeft = 0;
+      }
+      instance.scrollToOffset(0);
+      bump();
+    },
     measure: () => {
       instance.measure();
       bump();

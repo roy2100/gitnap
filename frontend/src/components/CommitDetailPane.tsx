@@ -95,10 +95,7 @@ export function CommitDetailPane(props: CommitDetailPaneProps, ctx: Context) {
         window.clearTimeout(copyTimer);
         copyTimer = null;
       }
-      const el = filesListEl.peek();
-      if (el) {
-        el.scrollTop = 0;
-      }
+      filesVirtualizer.resetScroll();
     },
     { immediate: false }
   );
