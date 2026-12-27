@@ -74,6 +74,23 @@ export function checkSource(src: string, file = "<memory>.tsx"): Diagnostic[] {
       return;
     }
 
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "read" &&
+      node.arguments.length === 1
+    ) {
+      const pos = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+      diagnostics.push({
+        file,
+        line: pos.line + 1,
+        column: pos.character + 1,
+        snippet: `{${exprText}}`,
+        message: "Bare `read()` in JSX will not update. Use `{sig}` or `{() => read(...)}`.",
+      });
+      return;
+    }
+
     ts.forEachChild(node, (child) => scanTopLevelExpr(child, exprText));
   }
 
