@@ -78,6 +78,7 @@ class ContextImpl implements Context {
 
   onMount(fn: () => void): void {
     if (this.disposed) {
+      console.warn("[underreact] ctx.onMount() called on an already-disposed Context (ignored).");
       return;
     }
     if (this.mounted) {
@@ -176,6 +177,7 @@ class ContextImpl implements Context {
     options?: { immediate?: boolean },
   ): () => void {
     if (this.disposed) {
+      console.warn("[underreact] ctx.watch() called on an already-disposed Context (ignored).");
       return () => {};
     }
 

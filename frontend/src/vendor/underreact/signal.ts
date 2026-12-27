@@ -22,6 +22,7 @@ interface SourceNode {
 }
 
 interface ObserverNode {
+  readonly isComputed?: boolean;
   state: NodeState;
   readonly sources: Map<SourceNode, number>;
   notify(nextState: "check" | "dirty"): void;
@@ -33,6 +34,18 @@ let isFlushing = false;
 let globalVersion = 0;
 const pendingEffects = new Set<EffectNode>();
 const MAX_EFFECT_RUNS = 100;
+const CYCLE_TRACE_THRESHOLD = MAX_EFFECT_RUNS - 8;
+let activeCycleWrites: string[] | null = null;
+
+function formatTraceValue(val: unknown): string {
+  if (typeof val === "string") {
+    return val.length > 24 ? JSON.stringify(`${val.slice(0, 21)}...`) : JSON.stringify(val);
+  }
+  if (val === null || typeof val !== "object") {
+    return String(val);
+  }
+  return Array.isArray(val) ? `Array(${val.length})` : Object.prototype.toString.call(val);
+}
 
 export function isSignal(value: unknown): value is ReadonlySignal<unknown> {
   return (
@@ -84,6 +97,7 @@ function flushPendingEffects(): void {
   }
   isFlushing = true;
   const runCounts = new Map<EffectNode, number>();
+  let cycleTrace: string[] | null = null;
   let firstError: unknown = undefined;
   let hasError = false;
   try {
@@ -91,6 +105,13 @@ function flushPendingEffects(): void {
       const batchToRun = Array.from(pendingEffects);
       pendingEffects.clear();
       for (const eff of batchToRun) {
+        const prevCount = runCounts.get(eff) ?? 0;
+        const tracing = prevCount >= CYCLE_TRACE_THRESHOLD;
+        let writes: string[] | null = null;
+        if (tracing) {
+          writes = [];
+          activeCycleWrites = writes;
+        }
         let ran = false;
         try {
           ran = eff.runIfNeeded();
@@ -100,21 +121,37 @@ function flushPendingEffects(): void {
             firstError = err;
           }
           continue;
+        } finally {
+          if (tracing) {
+            activeCycleWrites = null;
+          }
         }
         if (ran) {
-          const count = (runCounts.get(eff) ?? 0) + 1;
+          const count = prevCount + 1;
+          if (tracing && writes !== null) {
+            if (cycleTrace === null) {
+              cycleTrace = [];
+            }
+            const writeSummary = writes.length > 0 ? ` -> wrote ${writes.join(", ")}` : "";
+            cycleTrace.push(`#${count} ${eff.describe()}${writeSummary}`);
+          }
           if (count > MAX_EFFECT_RUNS) {
             for (const pending of pendingEffects) {
               pending.state = "clean";
             }
             pendingEffects.clear();
-            throw new Error("underreact: infinite reactive update cycle detected");
+            const traceSuffix =
+              cycleTrace && cycleTrace.length > 0
+                ? `\nRecent cycle steps:\n  ${cycleTrace.join("\n  ")}`
+                : "";
+            throw new Error(`underreact: infinite reactive update cycle detected${traceSuffix}`);
           }
           runCounts.set(eff, count);
         }
       }
     }
   } finally {
+    activeCycleWrites = null;
     isFlushing = false;
   }
   if (hasError) {
@@ -154,8 +191,16 @@ class SignalNode<T> implements Signal<T>, SourceNode {
   }
 
   set(next: T): void {
+    if (activeObserver?.isComputed) {
+      throw new Error(
+        "underreact: cannot write to a signal inside computed() — keep computed pure and perform writes in ctx.watch() or event handlers",
+      );
+    }
     if (Object.is(this.value, next)) {
       return;
+    }
+    if (activeCycleWrites !== null) {
+      activeCycleWrites.push(`${formatTraceValue(this.value)} => ${formatTraceValue(next)}`);
     }
     this.value = next;
     this.version += 1;
@@ -185,6 +230,7 @@ class SignalNode<T> implements Signal<T>, SourceNode {
 
 class ComputedNode<T> implements ReadonlySignal<T>, SourceNode, ObserverNode {
   readonly __isSignal = true as const;
+  readonly isComputed = true as const;
   private readonly fn: () => T;
   private value!: T;
   private hasValue = false;
@@ -364,6 +410,10 @@ class EffectNode implements ObserverNode {
   constructor(fn: () => void, onError?: (err: unknown) => boolean) {
     this.fn = fn;
     this.onError = onError;
+  }
+
+  describe(): string {
+    return this.fn.name ? `effect(${this.fn.name})` : "effect(anonymous)";
   }
 
   notify(nextState: "check" | "dirty"): void {

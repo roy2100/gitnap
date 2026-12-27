@@ -2,13 +2,21 @@ import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 
+export type RuleId =
+  | "bare-signal-read-in-jsx"
+  | "state-in-reactive-thunk"
+  | "write-in-computed";
+
 export interface Diagnostic {
+  rule: RuleId;
   file: string;
   line: number;
   column: number;
   snippet: string;
   message: string;
 }
+
+type BindingKind = "snapshot" | "normal";
 
 function isFunctionBoundary(node: ts.Node): boolean {
   return (
@@ -35,9 +43,154 @@ function unwrapParens(node: ts.Expression): ts.Expression {
   return cur;
 }
 
+function isBareSignalReadCall(node: ts.Node): "get" | "read" | null {
+  if (!ts.isCallExpression(node)) return null;
+  if (
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === "get" &&
+    node.arguments.length === 0
+  ) {
+    return "get";
+  }
+  if (
+    ts.isIdentifier(node.expression) &&
+    node.expression.text === "read" &&
+    node.arguments.length === 1
+  ) {
+    return "read";
+  }
+  return null;
+}
+
+function exprContainsEagerSignalRead(node: ts.Node): boolean {
+  if (isJsxBoundary(node)) return false;
+
+  if (ts.isCallExpression(node)) {
+    const callee = unwrapParens(node.expression);
+    if (ts.isArrowFunction(callee) || ts.isFunctionExpression(callee)) {
+      if (exprContainsEagerSignalRead(callee.body)) return true;
+      return node.arguments.some((arg) => exprContainsEagerSignalRead(arg));
+    }
+  }
+
+  if (isFunctionBoundary(node)) return false;
+  if (isBareSignalReadCall(node) !== null) return true;
+
+  let found = false;
+  ts.forEachChild(node, (child) => {
+    if (!found && exprContainsEagerSignalRead(child)) {
+      found = true;
+    }
+  });
+  return found;
+}
+
+function isValueReferenceIdentifier(node: ts.Identifier): boolean {
+  const parent = node.parent;
+  if (!parent) return true;
+  if (ts.isPropertyAccessExpression(parent) && parent.name === node) return false;
+  if (ts.isPropertyAssignment(parent) && parent.name === node) return false;
+  if (ts.isVariableDeclaration(parent) && parent.name === node) return false;
+  if (ts.isParameter(parent) && parent.name === node) return false;
+  if (ts.isBindingElement(parent) && parent.name === node) return false;
+  if (ts.isTypeNode(parent) || ts.isTypeReferenceNode(parent)) return false;
+  if (
+    (ts.isJsxOpeningElement(parent) ||
+      ts.isJsxSelfClosingElement(parent) ||
+      ts.isJsxClosingElement(parent)) &&
+    parent.tagName === node
+  ) {
+    return false;
+  }
+  if (ts.isJsxAttribute(parent) && parent.name === node) return false;
+  return true;
+}
+
+function extractIgnoredRules(lineText: string): Set<string> | "all" | null {
+  const match = lineText.match(
+    /(?:\/\/|\/\*)\s*underreact-ignore(?:\s+([a-z0-9-]+(?:\s*,\s*[a-z0-9-]+)*))?/i,
+  );
+  if (!match) return null;
+  if (!match[1]) return "all";
+  return new Set(
+    match[1]
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+}
+
+function isCommentOnlyLine(lineText: string): boolean {
+  const trimmed = lineText.trim();
+  return trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("{/*");
+}
+
+function isSuppressed(lines: string[], lineNumber: number, rule: RuleId): boolean {
+  const currentLine = lines[lineNumber - 1];
+  if (currentLine) {
+    const ignored = extractIgnoredRules(currentLine);
+    if (ignored === "all" || (ignored && ignored.has(rule))) return true;
+  }
+  const prevLine = lines[lineNumber - 2];
+  if (prevLine && isCommentOnlyLine(prevLine)) {
+    const ignored = extractIgnoredRules(prevLine);
+    if (ignored === "all" || (ignored && ignored.has(rule))) return true;
+  }
+  return false;
+}
+
+function collectBindingNames(name: ts.BindingName, out: string[]): void {
+  if (ts.isIdentifier(name)) {
+    out.push(name.text);
+    return;
+  }
+  for (const el of name.elements) {
+    if (ts.isBindingElement(el)) {
+      collectBindingNames(el.name, out);
+    }
+  }
+}
+
 export function checkSource(src: string, file = "<memory>.tsx"): Diagnostic[] {
-  const sourceFile = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const scriptKind = file.endsWith(".ts") ? ts.ScriptKind.TS : ts.ScriptKind.TSX;
+  const sourceFile = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, scriptKind);
+  const lines = src.split(/\r?\n/);
   const diagnostics: Diagnostic[] = [];
+  const scopes: Array<Map<string, BindingKind>> = [new Map()];
+
+  function pushScope(): void {
+    scopes.push(new Map());
+  }
+
+  function popScope(): void {
+    scopes.pop();
+  }
+
+  function setBinding(name: string, kind: BindingKind): void {
+    scopes[scopes.length - 1].set(name, kind);
+  }
+
+  function lookupBinding(name: string): BindingKind | undefined {
+    for (let i = scopes.length - 1; i >= 0; i -= 1) {
+      const found = scopes[i].get(name);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+
+  function report(rule: RuleId, node: ts.Node, snippet: string, message: string): void {
+    const pos = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+    const line = pos.line + 1;
+    if (isSuppressed(lines, line, rule)) return;
+    diagnostics.push({
+      rule,
+      file,
+      line,
+      column: pos.character + 1,
+      snippet,
+      message,
+    });
+  }
 
   function scanTopLevelExpr(node: ts.Node, exprText: string): void {
     if (isJsxBoundary(node)) return;
@@ -57,44 +210,167 @@ export function checkSource(src: string, file = "<memory>.tsx"): Diagnostic[] {
 
     if (isFunctionBoundary(node)) return;
 
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.name.text === "get" &&
-      node.arguments.length === 0
-    ) {
-      const pos = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-      diagnostics.push({
-        file,
-        line: pos.line + 1,
-        column: pos.character + 1,
-        snippet: `{${exprText}}`,
-        message: "Bare `.get()` in JSX will not update. Use `{sig}` or `{() => ...}`.",
-      });
+    const bareRead = isBareSignalReadCall(node);
+    if (bareRead === "get") {
+      report(
+        "bare-signal-read-in-jsx",
+        node,
+        `{${exprText}}`,
+        "Bare `.get()` in JSX will not update. Use `{sig}` or `{() => ...}`.",
+      );
+      return;
+    }
+    if (bareRead === "read") {
+      report(
+        "bare-signal-read-in-jsx",
+        node,
+        `{${exprText}}`,
+        "Bare `read()` in JSX will not update. Use `{sig}` or `{() => read(...)}`.",
+      );
       return;
     }
 
     if (
-      ts.isCallExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === "read" &&
-      node.arguments.length === 1
+      ts.isIdentifier(node) &&
+      isValueReferenceIdentifier(node) &&
+      lookupBinding(node.text) === "snapshot"
     ) {
-      const pos = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-      diagnostics.push({
-        file,
-        line: pos.line + 1,
-        column: pos.character + 1,
-        snippet: `{${exprText}}`,
-        message: "Bare `read()` in JSX will not update. Use `{sig}` or `{() => read(...)}`.",
-      });
+      report(
+        "bare-signal-read-in-jsx",
+        node,
+        `{${exprText}}`,
+        `\`${node.text}\` was snapshotted from a signal outside a reactive thunk and will not update in JSX. Read the signal inside \`{() => ...}\` or pass the signal directly.`,
+      );
       return;
     }
 
     ts.forEachChild(node, (child) => scanTopLevelExpr(child, exprText));
   }
 
+  function scanWriteInComputed(node: ts.Node): void {
+    if (ts.isCallExpression(node)) {
+      const callee = unwrapParens(node.expression);
+      if (ts.isArrowFunction(callee) || ts.isFunctionExpression(callee)) {
+        scanWriteInComputed(callee.body);
+        for (const arg of node.arguments) {
+          scanWriteInComputed(arg);
+        }
+        return;
+      }
+      if (
+        ts.isPropertyAccessExpression(node.expression) &&
+        (node.expression.name.text === "set" || node.expression.name.text === "update") &&
+        node.arguments.length === 1
+      ) {
+        report(
+          "write-in-computed",
+          node,
+          node.getText(sourceFile).trim(),
+          `Writing to a signal with \`.${node.expression.name.text}()\` inside \`computed()\` is forbidden. Keep \`computed()\` pure and perform writes in \`ctx.watch()\` or event handlers.`,
+        );
+        return;
+      }
+    }
+
+    if (isFunctionBoundary(node)) return;
+    ts.forEachChild(node, scanWriteInComputed);
+  }
+
+  function registerParams(fn: ts.FunctionLikeDeclarationBase): void {
+    for (const param of fn.parameters) {
+      const names: string[] = [];
+      collectBindingNames(param.name, names);
+      for (const n of names) {
+        setBinding(n, "normal");
+      }
+    }
+  }
+
   function visit(node: ts.Node, inReactiveThunk: boolean): void {
+    // Track lexical variable declarations so we can detect snapshot reads
+    // (`const v = sig.get(); return <div>{v}</div>`) and shadowing.
+    if (ts.isVariableDeclaration(node)) {
+      if (node.initializer) {
+        visit(node.initializer, inReactiveThunk);
+      }
+      const names: string[] = [];
+      collectBindingNames(node.name, names);
+      const isSnapshot =
+        !inReactiveThunk &&
+        node.initializer !== undefined &&
+        exprContainsEagerSignalRead(node.initializer);
+      for (const n of names) {
+        setBinding(n, isSnapshot ? "snapshot" : "normal");
+      }
+      return;
+    }
+
+    // Rule: state-in-reactive-thunk (`signal()` / `computed()` inside `{() => ...}`)
+    if (
+      inReactiveThunk &&
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      (node.expression.text === "signal" || node.expression.text === "computed") &&
+      lookupBinding(node.expression.text) === undefined
+    ) {
+      report(
+        "state-in-reactive-thunk",
+        node,
+        node.getText(sourceFile).trim(),
+        `Creating \`${node.expression.text}()\` inside a reactive JSX thunk recreates state on every update. Move it to component setup scope.`,
+      );
+    }
+
+    // Rule: write-in-computed (`.set(x)` / `.update(fn)` inside `computed(() => ...)`)
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "computed" &&
+      node.arguments.length >= 1 &&
+      lookupBinding("computed") === undefined
+    ) {
+      const arg0 = unwrapParens(node.arguments[0]);
+      if (ts.isArrowFunction(arg0) || ts.isFunctionExpression(arg0)) {
+        scanWriteInComputed(arg0.body);
+      }
+    }
+
+    function visitJsxChildExpr(expr: ts.Expression): boolean {
+      const unwrapped = unwrapParens(expr);
+      if (
+        (ts.isArrowFunction(unwrapped) || ts.isFunctionExpression(unwrapped)) &&
+        unwrapped.parameters.length === 0
+      ) {
+        pushScope();
+        visit(unwrapped.body, true);
+        popScope();
+        return true;
+      }
+      if (ts.isConditionalExpression(unwrapped)) {
+        visit(unwrapped.condition, inReactiveThunk);
+        if (!visitJsxChildExpr(unwrapped.whenTrue)) {
+          visit(unwrapped.whenTrue, inReactiveThunk);
+        }
+        if (!visitJsxChildExpr(unwrapped.whenFalse)) {
+          visit(unwrapped.whenFalse, inReactiveThunk);
+        }
+        return true;
+      }
+      if (
+        ts.isBinaryExpression(unwrapped) &&
+        (unwrapped.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+          unwrapped.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
+          unwrapped.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
+      ) {
+        visit(unwrapped.left, inReactiveThunk);
+        if (!visitJsxChildExpr(unwrapped.right)) {
+          visit(unwrapped.right, inReactiveThunk);
+        }
+        return true;
+      }
+      return false;
+    }
+
     if (ts.isJsxExpression(node) && node.expression) {
       const expr = node.expression;
       const parentAttr = ts.isJsxAttribute(node.parent) ? node.parent : null;
@@ -106,13 +382,7 @@ export function checkSource(src: string, file = "<memory>.tsx"): Diagnostic[] {
         scanTopLevelExpr(expr, expr.getText(sourceFile).trim());
       }
 
-      const unwrapped = unwrapParens(expr);
-      if (
-        !isEventOrRef &&
-        (ts.isArrowFunction(unwrapped) || ts.isFunctionExpression(unwrapped)) &&
-        unwrapped.parameters.length === 0
-      ) {
-        visit(unwrapped.body, true);
+      if (!isEventOrRef && visitJsxChildExpr(expr)) {
         return;
       }
     }
@@ -123,10 +393,46 @@ export function checkSource(src: string, file = "<memory>.tsx"): Diagnostic[] {
       }
     }
 
-    // Any nested non-IIFE function boundary resets inReactiveThunk unless it's
-    // explicitly entered as a zero-arg JSX reactive thunk above.
+    if (ts.isReturnStatement(node) && node.expression) {
+      const unwrapped = unwrapParens(node.expression);
+      if (
+        (ts.isArrowFunction(unwrapped) || ts.isFunctionExpression(unwrapped)) &&
+        unwrapped.parameters.length === 0
+      ) {
+        pushScope();
+        visit(unwrapped.body, true);
+        popScope();
+        return;
+      }
+    }
+
+    // Any nested non-IIFE function boundary creates a new lexical scope and
+    // resets inReactiveThunk unless entered as a zero-arg JSX reactive thunk above.
     if (isFunctionBoundary(node)) {
+      pushScope();
+      registerParams(node as ts.FunctionLikeDeclarationBase);
+      if (ts.isArrowFunction(node) && !ts.isBlock(node.body)) {
+        const unwrappedBody = unwrapParens(node.body);
+        if (
+          (ts.isArrowFunction(unwrappedBody) || ts.isFunctionExpression(unwrappedBody)) &&
+          unwrappedBody.parameters.length === 0
+        ) {
+          pushScope();
+          visit(unwrappedBody.body, true);
+          popScope();
+          popScope();
+          return;
+        }
+      }
       ts.forEachChild(node, (child) => visit(child, false));
+      popScope();
+      return;
+    }
+
+    if (ts.isBlock(node)) {
+      pushScope();
+      ts.forEachChild(node, (child) => visit(child, inReactiveThunk));
+      popScope();
       return;
     }
 
@@ -139,7 +445,7 @@ export function checkSource(src: string, file = "<memory>.tsx"): Diagnostic[] {
 
 function collectTsx(target: string, out: string[]): void {
   const st = fs.statSync(target);
-  if (st.isFile() && target.endsWith(".tsx")) out.push(target);
+  if (st.isFile() && (target.endsWith(".tsx") || target.endsWith(".ts"))) out.push(target);
   else if (st.isDirectory()) {
     for (const e of fs.readdirSync(target)) {
       if (e !== "node_modules" && e !== "dist") collectTsx(path.join(target, e), out);
@@ -153,7 +459,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   for (const t of targets) if (fs.existsSync(t)) collectTsx(t, files);
   const all = files.flatMap((f) => checkSource(fs.readFileSync(f, "utf8"), f));
   for (const d of all) {
-    console.error(`${d.file}:${d.line}:${d.column} - ${d.message}\n  ${d.snippet}`);
+    console.error(`${d.file}:${d.line}:${d.column} [${d.rule}] - ${d.message}\n  ${d.snippet}`);
   }
   process.exit(all.length > 0 ? 1 : 0);
 }
