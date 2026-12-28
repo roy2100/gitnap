@@ -10,7 +10,7 @@ export interface IconProps {
   strokeWidth?: number | string;
   className?: Reactive<string | false | null | undefined>;
   style?: Reactive<Record<string, string | number | null | undefined> | string | false | null | undefined>;
-  "aria-hidden"?: Reactive<string | boolean | undefined>;
+  "aria-hidden"?: Reactive<boolean | "true" | "false" | undefined>;
   "aria-label"?: Reactive<string | undefined>;
 }
 

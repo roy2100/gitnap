@@ -24,6 +24,12 @@ Guidelines for coding agents working in `GitNap`.
 - `Taskfile.yml` / `build/` — Wails v3 task definitions (default `PACKAGE_MANAGER` is `pnpm`).
 - `docs/` — Design/execution plans (`docs/plan-*.md`).
 
+## UI Framework (`underreact`)
+
+This project uses vendored underreact v1.3.1. Read
+`frontend/src/vendor/underreact/AGENTS.md` before writing or modifying `.tsx` files.
+Run `pnpm run check:jsx` from `frontend/` after editing `.tsx` files.
+
 ## Commands
 
 Ensure `$(go env GOPATH)/bin` is on `PATH` when invoking `wails3`.
