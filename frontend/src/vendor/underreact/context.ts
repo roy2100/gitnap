@@ -15,6 +15,11 @@ export interface Resource<T> {
   reload(): void;
 }
 
+export interface WatchOptions {
+  immediate?: boolean;
+  flush?: "sync" | "post";
+}
+
 export interface Context {
   readonly parent: Context | null;
   readonly signal: AbortSignal;
@@ -25,7 +30,7 @@ export interface Context {
   watch<T>(
     source: ReadonlySignal<T> | (() => T),
     callback: (value: T, onCleanup: (fn: () => void) => void) => void,
-    options?: { immediate?: boolean },
+    options?: WatchOptions,
   ): () => void;
   resource<T, S = void>(
     source: ReadonlySignal<S> | (() => S) | null,
@@ -204,7 +209,7 @@ class ContextImpl implements Context {
   watch<T>(
     source: ReadonlySignal<T> | (() => T),
     callback: (value: T, onCleanup: (fn: () => void) => void) => void,
-    options?: { immediate?: boolean },
+    options?: WatchOptions,
   ): () => void {
     if (this.disposed) {
       console.warn("[underreact] ctx.watch() called on an already-disposed Context (ignored).");
@@ -254,25 +259,29 @@ class ContextImpl implements Context {
     };
 
     let starting = true;
-    const disposeEffect = effect(() => {
-      if (this.disposed || stopped) {
-        return;
-      }
-      const nextValue = derived.get();
-      if (!initialized) {
-        initialized = true;
-        prevValue = nextValue;
-        if (options?.immediate) {
-          invoke(nextValue);
+    const disposeEffect = effect(
+      () => {
+        if (this.disposed || stopped) {
+          return;
         }
-        return;
-      }
-      if (Object.is(prevValue, nextValue)) {
-        return;
-      }
-      prevValue = nextValue;
-      invoke(nextValue);
-    }, err => !starting && this._handleError(err));
+        const nextValue = derived.get();
+        if (!initialized) {
+          initialized = true;
+          prevValue = nextValue;
+          if (options?.immediate) {
+            invoke(nextValue);
+          }
+          return;
+        }
+        if (Object.is(prevValue, nextValue)) {
+          return;
+        }
+        prevValue = nextValue;
+        invoke(nextValue);
+      },
+      err => !starting && this._handleError(err),
+      options?.flush === "post" ? { post: true } : undefined,
+    );
     // Startup failures propagate to the caller for synchronous rollback.
     starting = false;
 

@@ -16,7 +16,7 @@
   - `ctx.onMount(fn)` -> runs once after the component's DOM nodes are attached to the document (use for `focus()` / layout measurement). Errors dispatch to the nearest ancestor `<ErrorBoundary>` when present.
   - `ctx.signal` -> `AbortSignal`, automatically aborted on dispose.
   - `ctx.derive()` / `ctx.dispose()` -> child context cascaded with parent.
-  - `const stop = ctx.watch(source, (val, onCleanup) => { ... }, { immediate?: boolean })` -> explicit watcher returning an idempotent `stop()` disposer; `onCleanup` runs untracked before re-execution, on error rollback, and on dispose.
+  - `const stop = ctx.watch(source, (val, onCleanup) => { ... }, { immediate?: boolean, flush?: "sync" | "post" })` -> explicit watcher returning an idempotent `stop()` disposer; `onCleanup` runs untracked before re-execution, on error rollback, and on dispose. Use `flush: "post"` when reactive updates need to read updated DOM (e.g. `scrollHeight`, `focus()`, `scrollIntoView()`) synchronously after DOM bindings flush; pair with `ctx.onMount` if initial mounted DOM also needs to be read.
   - `const res = ctx.resource(sourceOrNull, (val, abortSignal) => fetch(...))` -> exposes `res.loading`, `res.data`, `res.err`, `res.reload()`. Auto-aborts previous in-flight request on source change or dispose.
 - **DOM, List & Routing (`dom.ts`, `for.ts`, `error-boundary.ts`, `router.ts`)**:
   - `mount(container, App)` or `mount(container, <App />)` -> returns `unmount()`.

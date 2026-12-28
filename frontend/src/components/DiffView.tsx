@@ -531,13 +531,11 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
     () => searchOpen.get() && hasSearchableDiff.get(),
     (active) => {
       if (active) {
-        queueMicrotask(() => {
-          searchInputEl?.focus();
-          searchInputEl?.select();
-        });
+        searchInputEl?.focus();
+        searchInputEl?.select();
       }
     },
-    { immediate: false }
+    { immediate: false, flush: "post" }
   );
 
   // Reset scroll position when switching files

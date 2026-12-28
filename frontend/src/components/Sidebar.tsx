@@ -146,13 +146,11 @@ export function Sidebar(props: SidebarProps, ctx: Context) {
   ctx.watch(
     props.activeTab,
     (tab) => {
-      queueMicrotask(() => {
-        const target =
-          tab === "changes" ? changesListEl : historyListEl.peek();
-        target?.focus({ preventScroll: true });
-      });
+      const target =
+        tab === "changes" ? changesListEl : historyListEl.peek();
+      target?.focus({ preventScroll: true });
     },
-    { immediate: false }
+    { immediate: false, flush: "post" }
   );
 
   // Scroll selected commit into view when switching to History or jumping from Activity

@@ -110,7 +110,7 @@ export function TopBar(props: TopBarProps, ctx: Context) {
         filter.set("");
         return;
       }
-      queueMicrotask(() => searchInputEl?.focus());
+      searchInputEl?.focus();
 
       const handleMouseDown = (e: MouseEvent) => {
         if (containerEl && !containerEl.contains(e.target as Node)) {
@@ -129,7 +129,7 @@ export function TopBar(props: TopBarProps, ctx: Context) {
         document.removeEventListener("keydown", handleKeyDown);
       });
     },
-    { immediate: false }
+    { immediate: false, flush: "post" }
   );
 
   ctx.watch(
@@ -139,7 +139,7 @@ export function TopBar(props: TopBarProps, ctx: Context) {
         branchFilter.set("");
         return;
       }
-      queueMicrotask(() => branchSearchInputEl?.focus());
+      branchSearchInputEl?.focus();
 
       const handleMouseDown = (e: MouseEvent) => {
         if (branchContainerEl && !branchContainerEl.contains(e.target as Node)) {
@@ -158,7 +158,7 @@ export function TopBar(props: TopBarProps, ctx: Context) {
         document.removeEventListener("keydown", handleKeyDown);
       });
     },
-    { immediate: false }
+    { immediate: false, flush: "post" }
   );
 
   const filteredRepos = computed(() => {

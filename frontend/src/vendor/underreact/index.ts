@@ -14,6 +14,7 @@ export {
   createRootContext,
   type Context,
   type Resource,
+  type WatchOptions,
 } from "./context";
 
 export {

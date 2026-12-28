@@ -114,14 +114,14 @@ export function CommitDetailPane(props: CommitDetailPaneProps, ctx: Context) {
       const measure = () => {
         bodyOverflowing.set(el.scrollHeight > el.clientHeight + 1);
       };
-      queueMicrotask(measure);
+      measure();
 
       if (typeof ResizeObserver === "undefined") return;
       const ro = new ResizeObserver(measure);
       ro.observe(el);
       onCleanup(() => ro.disconnect());
     },
-    { immediate: true }
+    { immediate: true, flush: "post" }
   );
 
   const handleCopyHash = async () => {
