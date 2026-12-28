@@ -77,6 +77,13 @@ export function Sidebar(props: SidebarProps, ctx: Context) {
     );
   });
 
+  const hasFilteredChanges = computed(() => filteredChanges.get().length > 0);
+  const changesEmptyMessage = computed(() =>
+    props.changes.get().length === 0
+      ? "No local changes"
+      : "No files match your filter"
+  );
+
   const selectedCount = computed(() => {
     const list = props.changes.get();
     const unchecked = props.uncheckedKeys.get();
@@ -405,13 +412,8 @@ export function Sidebar(props: SidebarProps, ctx: Context) {
                 onKeyDown={handleChangesKeyDown}
               >
                 {() => {
-                  const list = filteredChanges.get();
-                  if (list.length === 0) {
-                    const emptyMsg =
-                      props.changes.get().length === 0
-                        ? "No local changes"
-                        : "No files match your filter";
-                    return <div className="sidebar-empty">{emptyMsg}</div>;
+                  if (!hasFilteredChanges.get()) {
+                    return <div className="sidebar-empty">{changesEmptyMessage}</div>;
                   }
                   return (
                     <For each={filteredChanges} key={(f) => changeFileKey(f)}>
