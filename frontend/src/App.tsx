@@ -1,4 +1,4 @@
-import { batch, computed, signal, type Context } from "underreact";
+import { batch, computed, shallowEqual, signal, type Context } from "underreact";
 import { GitService } from "../bindings/gitnap";
 import type {
   BranchInfo,
@@ -759,7 +759,7 @@ export function App(_props: Record<string, never>, ctx: Context) {
         void loadCommitDiff(repo, selHash, selCommitFile, hideWs, force);
       }
     },
-    { immediate: false }
+    { immediate: false, equals: shallowEqual }
   );
 
   const handleRefresh = async () => {

@@ -1,3 +1,4 @@
+// underreact v1.5.0
 export {
   signal,
   computed,
@@ -12,6 +13,7 @@ export {
 
 export {
   createRootContext,
+  shallowEqual,
   type Context,
   type Resource,
   type WatchOptions,

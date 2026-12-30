@@ -414,6 +414,7 @@ export function ContributionsView(props: ContributionsViewProps, ctx: Context) {
   );
 
   const heatmap = computed(() => buildHeatmapWeeks(report.get()?.days ?? []));
+  const initialLoading = computed(() => loading.get() && !report.get());
 
   const availableYears = computed(() => {
     const yrs = report.get()?.availableYears;
@@ -1664,7 +1665,7 @@ export function ContributionsView(props: ContributionsViewProps, ctx: Context) {
             }
 
             if (isRecentWindow.get()) {
-              if (loading.get() && !report.get()) {
+              if (initialLoading.get()) {
                 return (
                   <div className="contrib-empty-timeline">
                     Loading contribution activity...

@@ -1,4 +1,4 @@
-import { For, computed, signal, type Context, type ReadonlySignal } from "underreact";
+import { For, computed, shallowEqual, signal, type Context, type ReadonlySignal } from "underreact";
 import type {
   CommitDetail,
   CommitFile,
@@ -121,7 +121,7 @@ export function CommitDetailPane(props: CommitDetailPaneProps, ctx: Context) {
       ro.observe(el);
       onCleanup(() => ro.disconnect());
     },
-    { immediate: true, flush: "post" }
+    { immediate: true, flush: "post", equals: shallowEqual }
   );
 
   const handleCopyHash = async () => {

@@ -1,4 +1,4 @@
-import { For, computed, signal, type Context, type ReadonlySignal } from "underreact";
+import { For, computed, shallowEqual, signal, type Context, type ReadonlySignal } from "underreact";
 import type {
   ChangedFile,
   CommitSummary,
@@ -202,7 +202,7 @@ export function Sidebar(props: SidebarProps, ctx: Context) {
         props.onLoadMoreCommits();
       }
     },
-    { immediate: false }
+    { immediate: false, equals: shallowEqual }
   );
 
   const handleChangesKeyDown = (e: KeyboardEvent) => {

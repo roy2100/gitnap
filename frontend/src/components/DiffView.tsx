@@ -1,4 +1,4 @@
-import { For, computed, signal, type Context, type ReadonlySignal } from "underreact";
+import { For, computed, shallowEqual, signal, type Context, type ReadonlySignal } from "underreact";
 import type {
   DiffHunk,
   DiffLine,
@@ -618,7 +618,7 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
       if (rowIndex === undefined) return;
       diffVirtualizer.scrollToIndex(rowIndex, { align: "center" });
     },
-    { immediate: false }
+    { immediate: false, equals: shallowEqual }
   );
 
   const goToNextMatch = () => {
