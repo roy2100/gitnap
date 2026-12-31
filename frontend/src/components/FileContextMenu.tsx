@@ -1,8 +1,11 @@
 import { type Context, type ReadonlySignal } from "underreact";
-import { Copy } from "./Icons";
+import { Copy, FileCode2, FolderOpen, Plus, Trash2 } from "./Icons";
 
 export interface FileContextMenuState {
   path: string;
+  oldPath?: string;
+  status?: string;
+  source: "changes" | "commit";
   x: number;
   y: number;
 }
@@ -12,10 +15,14 @@ interface FileContextMenuProps {
   onClose: () => void;
   onCopyRelativePath: (filePath: string) => void;
   onCopyFullPath: (filePath: string) => void;
+  onRevealInFinder: (filePath: string) => void;
+  onOpenInEditor: (filePath: string) => void;
+  onIgnoreFile?: (filePath: string) => void;
+  onDiscardFile?: (file: { path: string; oldPath?: string; status: string }) => void;
 }
 
-const MENU_WIDTH = 200;
-const MENU_HEIGHT = 86;
+const MENU_WIDTH = 216;
+const MENU_HEIGHT = 240;
 
 export function FileContextMenu(props: FileContextMenuProps, ctx: Context) {
   ctx.watch(
@@ -55,6 +62,9 @@ export function FileContextMenu(props: FileContextMenuProps, ctx: Context) {
         const left = Math.max(8, Math.min(state.x, maxX));
         const top = Math.max(8, Math.min(state.y, maxY));
         const filePath = state.path;
+        const isChanges = state.source === "changes";
+        const isUntracked = state.status === "?";
+        const isDeleted = state.status === "D";
 
         return (
           <div
@@ -90,6 +100,76 @@ export function FileContextMenu(props: FileContextMenuProps, ctx: Context) {
               <Copy size={13} className="context-menu-icon" />
               <span>Copy Full Path</span>
             </button>
+
+            {!isDeleted && (
+              <>
+                <div className="context-menu-sep" role="separator" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="context-menu-item"
+                  onClick={() => {
+                    props.onClose();
+                    props.onRevealInFinder(filePath);
+                  }}
+                >
+                  <FolderOpen size={13} className="context-menu-icon" />
+                  <span>Reveal in Finder</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="context-menu-item"
+                  onClick={() => {
+                    props.onClose();
+                    props.onOpenInEditor(filePath);
+                  }}
+                >
+                  <FileCode2 size={13} className="context-menu-icon" />
+                  <span>Open in VS Code</span>
+                </button>
+              </>
+            )}
+
+            {isChanges && (
+              <>
+                <div className="context-menu-sep" role="separator" />
+                {isUntracked && props.onIgnoreFile && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="context-menu-item"
+                    onClick={() => {
+                      props.onClose();
+                      props.onIgnoreFile?.(filePath);
+                    }}
+                  >
+                    <Plus size={13} className="context-menu-icon" />
+                    <span>Add to .gitignore</span>
+                  </button>
+                )}
+
+                {props.onDiscardFile && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="context-menu-item context-menu-item-danger"
+                    onClick={() => {
+                      props.onClose();
+                      props.onDiscardFile?.({
+                        path: filePath,
+                        oldPath: state.oldPath,
+                        status: state.status ?? "M",
+                      });
+                    }}
+                  >
+                    <Trash2 size={13} className="context-menu-icon" />
+                    <span>Discard Changes...</span>
+                  </button>
+                )}
+              </>
+            )}
           </div>
         );
       }}

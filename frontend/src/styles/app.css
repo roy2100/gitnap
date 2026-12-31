@@ -664,10 +664,35 @@ body.is-resizing-max * {
   gap: 8px;
 }
 
+.changes-select-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .changes-select-count {
   font-size: var(--font-size-sm);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+.changes-discard-all-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.changes-discard-all-btn:hover {
+  background: var(--danger-bg);
+  color: var(--danger-fg);
 }
 
 .file-checkbox {
@@ -1180,6 +1205,123 @@ body.is-resizing-max * {
 .context-menu-item:hover {
   background: var(--bg-selected);
   color: var(--accent-bright);
+}
+
+.context-menu-item-danger {
+  color: var(--danger-fg);
+}
+
+.context-menu-item-danger:hover {
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+.commit-amend-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  user-select: none;
+  margin-top: 2px;
+}
+
+.undo-commit-bar {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.undo-commit-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.undo-commit-label {
+  font-size: 10.5px;
+  font-weight: var(--font-weight-medium);
+  color: var(--text-muted);
+  line-height: 13px;
+}
+
+.undo-commit-subject {
+  font-size: 12px;
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.undo-commit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+
+.branch-popover-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.branch-popover-search .text-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.branch-new-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 8px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.branch-empty-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.branch-quick-create {
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: left;
+  color: var(--accent-bright);
+  font-size: 12.5px;
+}
+
+.branch-quick-create-icon {
+  flex-shrink: 0;
+}
+
+.discard-file-preview {
+  margin: 8px 0 10px;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.discard-file-more {
+  color: var(--text-muted);
+  list-style: none;
+  margin-left: -18px;
 }
 
 .context-menu-icon {

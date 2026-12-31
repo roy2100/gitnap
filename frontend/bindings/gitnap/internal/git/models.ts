@@ -65,8 +65,21 @@ export interface BranchInfo {
  */
 export interface BranchList {
     "branches": BranchInfo[] | null;
+    "remoteBranches"?: BranchInfo[] | null;
     "current": string;
     "defaultBranch": string;
+}
+
+export interface DiscardTarget {
+    "path": string;
+    "oldPath"?: string;
+    "status": string;
+}
+
+export interface UndoCommitResult {
+    "info": RepoInfo;
+    "summary": string;
+    "description": string;
 }
 
 /**

@@ -44,7 +44,11 @@ interface CommitDetailPaneProps {
   onRequestCreateTag?: (target: CommitActionTarget) => void;
   onRequestDeleteTag?: (tagName: string, commitHash: string) => void;
   onPushTag?: (tagName: string) => void;
-  onFileContextMenu?: (filePath: string, x: number, y: number) => void;
+  onFileContextMenu?: (
+    file: { path: string; status: string },
+    x: number,
+    y: number
+  ) => void;
 }
 
 export function commitFileKey(file: CommitFile): string {
@@ -494,7 +498,11 @@ export function CommitDetailPane(props: CommitDetailPaneProps, ctx: Context) {
                               onContextMenu={(e) => {
                                 if (!props.onFileContextMenu) return;
                                 e.preventDefault();
-                                props.onFileContextMenu(file.path, e.clientX, e.clientY);
+                                props.onFileContextMenu(
+                                  { path: file.path, status: file.status },
+                                  e.clientX,
+                                  e.clientY
+                                );
                               }}
                             >
                               <div className="file-path-stack">

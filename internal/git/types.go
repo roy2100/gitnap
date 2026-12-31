@@ -35,11 +35,26 @@ type BranchInfo struct {
 	LastActiveAt int64  `json:"lastActiveAt"`
 }
 
-// BranchList is the branch switcher payload: local branches plus context.
+// BranchList is the branch switcher payload: local and remote branches plus context.
 type BranchList struct {
-	Branches      []BranchInfo `json:"branches"`
-	Current       string       `json:"current"`
-	DefaultBranch string       `json:"defaultBranch"`
+	Branches       []BranchInfo `json:"branches"`
+	RemoteBranches []BranchInfo `json:"remoteBranches,omitempty"`
+	Current        string       `json:"current"`
+	DefaultBranch  string       `json:"defaultBranch"`
+}
+
+// DiscardTarget identifies a working-tree file to discard.
+type DiscardTarget struct {
+	Path    string `json:"path"`
+	OldPath string `json:"oldPath,omitempty"`
+	Status  string `json:"status"`
+}
+
+// UndoCommitResult is returned by UndoLastCommit so the UI can refill the commit composer.
+type UndoCommitResult struct {
+	Info        RepoInfo `json:"info"`
+	Summary     string   `json:"summary"`
+	Description string   `json:"description"`
 }
 
 // ChangedFile represents a single working-tree or staged change (GitHub Desktop unified model).

@@ -1,9 +1,16 @@
 import { signal, type Context, type ReadonlySignal } from "underreact";
-import type { CommitActionTarget } from "./CreateTagModal";
 import { X } from "./Icons";
 
+export interface CreateBranchTarget {
+  hash: string;
+  shortHash: string;
+  subject: string;
+  initialName?: string;
+}
+
 interface CreateBranchModalProps {
-  target: ReadonlySignal<CommitActionTarget | null>;
+  target: ReadonlySignal<CreateBranchTarget | null>;
+  currentBranch?: ReadonlySignal<string>;
   onClose: () => void;
   onCreateBranch: (branchName: string, startPoint: string) => Promise<void>;
 }
@@ -17,7 +24,7 @@ export function CreateBranchModal(props: CreateBranchModalProps, ctx: Context) {
   ctx.watch(
     props.target,
     (target, onCleanup) => {
-      branchName.set("");
+      branchName.set(target?.initialName ?? "");
       submitting.set(false);
       error.set("");
       if (!target) return;
@@ -97,9 +104,21 @@ export function CreateBranchModal(props: CreateBranchModalProps, ctx: Context) {
               <form onSubmit={(e) => void handleSubmit(e, target.hash)}>
                 <div className="modal-body">
                   <p className="modal-desc">
-                    Create and switch to a new branch starting from{" "}
-                    <code className="inline-code">{target.shortHash}</code>
-                    {target.subject ? ` — ${target.subject}` : ""}.
+                    {target.hash ? (
+                      <>
+                        Create and switch to a new branch starting from{" "}
+                        <code className="inline-code">{target.shortHash}</code>
+                        {target.subject ? ` — ${target.subject}` : ""}.
+                      </>
+                    ) : (
+                      <>
+                        Create and switch to a new branch from{" "}
+                        <code className="inline-code">
+                          {() => props.currentBranch?.get() || "HEAD"}
+                        </code>
+                        .
+                      </>
+                    )}
                   </p>
 
                   <label className="modal-field-label" htmlFor="create-branch-name">

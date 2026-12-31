@@ -8,6 +8,7 @@ import type {
   CommitFile,
   CommitSummary,
   DiffResult,
+  DiscardTarget,
   RepoInfo,
 } from "../bindings/gitnap/internal/git/models";
 import type { RepoEntry } from "../bindings/gitnap/internal/store/models";
@@ -18,7 +19,10 @@ import {
 } from "./components/CommitContextMenu";
 import { CommitDetailPane, commitFileKey } from "./components/CommitDetailPane";
 import { ContributionsView } from "./components/ContributionsView";
-import { CreateBranchModal } from "./components/CreateBranchModal";
+import {
+  CreateBranchModal,
+  type CreateBranchTarget,
+} from "./components/CreateBranchModal";
 import {
   CreateTagModal,
   type CommitActionTarget,
@@ -28,6 +32,7 @@ import {
   DeleteTagModal,
   type DeleteTagTarget,
 } from "./components/DeleteTagModal";
+import { DiscardChangesModal } from "./components/DiscardChangesModal";
 import {
   FileContextMenu,
   type FileContextMenuState,
@@ -104,8 +109,9 @@ export function App(_props: Record<string, never>, ctx: Context) {
   const commitMenu = signal<CommitContextMenuState | null>(null);
   const fileMenu = signal<FileContextMenuState | null>(null);
   const tagModalTarget = signal<CommitActionTarget | null>(null);
-  const branchModalTarget = signal<CommitActionTarget | null>(null);
+  const branchModalTarget = signal<CreateBranchTarget | null>(null);
   const deleteTagTarget = signal<DeleteTagTarget | null>(null);
+  const discardTargets = signal<DiscardTarget[] | null>(null);
   const pushingTag = signal("");
   const activityOpen = signal(false);
   const activityRefreshToken = signal(0);
@@ -120,6 +126,8 @@ export function App(_props: Record<string, never>, ctx: Context) {
   const commitSummary = signal("");
   const commitDescription = signal("");
   const isCommitting = signal(false);
+  const amendMode = signal(false);
+  const isUndoing = signal(false);
 
   // History state
   const commits = signal<CommitSummary[]>([]);
@@ -1086,6 +1094,22 @@ export function App(_props: Record<string, never>, ctx: Context) {
     }
   };
 
+  const handleCheckoutRemoteBranch = async (remoteBranch: string) => {
+    const repoPath = activeRepoPath.peek();
+    if (!repoPath) return;
+    appError.set("");
+    try {
+      const info = await GitService.CheckoutRemoteBranch(
+        repoPath,
+        remoteBranch
+      );
+      repoInfo.set(info);
+      await loadRepositoryData(repoPath, debouncedCommitFilter.peek(), false);
+    } catch (err) {
+      appError.set(formatError(err));
+    }
+  };
+
   const handleConfirmDeleteBranch = async (
     branchName: string,
     force: boolean
@@ -1112,6 +1136,89 @@ export function App(_props: Record<string, never>, ctx: Context) {
     const repoPath = activeRepoPath.peek().replace(/\/+$/, "");
     const full = repoPath ? `${repoPath}/${filePath}` : filePath;
     void navigator.clipboard?.writeText(full).catch(() => {});
+  };
+
+  const handleRevealInFinder = (filePath: string) => {
+    const repoPath = activeRepoPath.peek();
+    if (!repoPath) return;
+    GitService.RevealFileInFinder(repoPath, filePath).catch((err) => {
+      appError.set(formatError(err));
+    });
+  };
+
+  const handleOpenInEditor = (filePath: string) => {
+    const repoPath = activeRepoPath.peek();
+    if (!repoPath) return;
+    GitService.OpenFileInEditor(repoPath, filePath).catch((err) => {
+      appError.set(formatError(err));
+    });
+  };
+
+  const handleIgnoreFile = async (filePath: string) => {
+    const repoPath = activeRepoPath.peek();
+    if (!repoPath) return;
+    appError.set("");
+    try {
+      const info = await GitService.IgnoreFile(repoPath, filePath);
+      repoInfo.set(info);
+      await loadRepositoryData(repoPath, debouncedCommitFilter.peek(), true);
+    } catch (err) {
+      appError.set(formatError(err));
+    }
+  };
+
+  const handleConfirmDiscard = async (targets: DiscardTarget[]) => {
+    const repoPath = activeRepoPath.peek();
+    if (!repoPath || targets.length === 0) return;
+    const info = await GitService.DiscardChanges(repoPath, targets);
+    repoInfo.set(info);
+    const res = await loadRepositoryData(
+      repoPath,
+      debouncedCommitFilter.peek(),
+      false
+    );
+    if (
+      res &&
+      activeTab.peek() === "changes" &&
+      !res.nextChange &&
+      (diff.peek() !== null || diffError.peek())
+    ) {
+      await loadWorkingDiff(repoPath, null, ignoreWhitespace.peek(), false);
+    }
+  };
+
+  const handleToggleAmend = (next: boolean) => {
+    amendMode.set(next);
+    if (next && !commitSummary.peek().trim()) {
+      const headCommit = commits.peek()[0];
+      if (headCommit) {
+        commitSummary.set(headCommit.subject);
+      }
+    }
+  };
+
+  const handleUndoLastCommit = async () => {
+    const repoPath = activeRepoPath.peek();
+    if (!repoPath || isUndoing.peek()) return;
+    batch(() => {
+      isUndoing.set(true);
+      appError.set("");
+    });
+    try {
+      const res = await GitService.UndoLastCommit(repoPath);
+      batch(() => {
+        repoInfo.set(res.info);
+        commitSummary.set(res.summary);
+        commitDescription.set(res.description);
+        amendMode.set(false);
+        uncheckedKeys.set(new Set());
+      });
+      await loadRepositoryData(repoPath, debouncedCommitFilter.peek(), false);
+    } catch (err) {
+      appError.set(formatError(err));
+    } finally {
+      isUndoing.set(false);
+    }
   };
 
   const handleCreateTag = async (
@@ -1258,23 +1365,32 @@ export function App(_props: Record<string, never>, ctx: Context) {
       .map((f) => f.path);
     const summary = commitSummary.peek();
     const description = commitDescription.peek();
-    if (selectedPaths.length === 0 || !summary.trim()) return;
+    const isAmend = amendMode.peek();
+    if ((!isAmend && selectedPaths.length === 0) || !summary.trim()) return;
 
     batch(() => {
       isCommitting.set(true);
       appError.set("");
     });
     try {
-      const info = await GitService.CommitChanges(
-        repoPath,
-        summary,
-        description,
-        selectedPaths
-      );
+      const info = isAmend
+        ? await GitService.AmendCommit(
+            repoPath,
+            summary,
+            description,
+            selectedPaths
+          )
+        : await GitService.CommitChanges(
+            repoPath,
+            summary,
+            description,
+            selectedPaths
+          );
       batch(() => {
         repoInfo.set(info);
         commitSummary.set("");
         commitDescription.set("");
+        amendMode.set(false);
         uncheckedKeys.set(new Set());
       });
       const res = await loadRepositoryData(
@@ -1422,6 +1538,13 @@ export function App(_props: Record<string, never>, ctx: Context) {
   const hasRemote = computed(() => Boolean(repoInfo.get()?.sync?.remote));
   const aheadCount = computed(() => repoInfo.get()?.sync?.ahead ?? 0);
   const hasCommits = computed(() => repoInfo.get()?.hasCommits ?? true);
+  const undoableCommit = computed(() => {
+    const info = repoInfo.get();
+    const first = commits.get()[0];
+    if (!info || !info.hasCommits || info.isDetached || !first) return null;
+    const hasRem = Boolean(info.sync?.remote || info.sync?.hasUpstream);
+    return !hasRem || first.unpushed ? first : null;
+  });
   const selectedCommitFileKey = computed(() => {
     const scf = selectedCommitFile.get();
     return scf ? commitFileKey(scf) : "";
@@ -1466,6 +1589,15 @@ export function App(_props: Record<string, never>, ctx: Context) {
         onRefresh={() => void handleRefresh()}
         onSwitchBranch={(b) => void handleSwitchBranch(b)}
         onRequestDeleteBranch={(b) => branchToDelete.set(b)}
+        onOpenCreateBranch={(initialName) =>
+          branchModalTarget.set({
+            hash: "",
+            shortHash: "",
+            subject: "",
+            initialName: initialName || "",
+          })
+        }
+        onCheckoutRemoteBranch={(rb) => void handleCheckoutRemoteBranch(rb)}
         onFetch={handleFetch}
         onPull={handlePull}
         onPush={handlePush}
@@ -1579,6 +1711,22 @@ export function App(_props: Record<string, never>, ctx: Context) {
               onCommitDescriptionChange={(v) => commitDescription.set(v)}
               onCommit={handleCommit}
               isCommitting={isCommitting}
+              amendMode={amendMode}
+              onToggleAmend={handleToggleAmend}
+              undoableCommit={undoableCommit}
+              isUndoing={isUndoing}
+              onUndoLastCommit={() => void handleUndoLastCommit()}
+              onRequestDiscardAll={() => {
+                const list = changes.peek();
+                if (list.length === 0) return;
+                discardTargets.set(
+                  list.map((f) => ({
+                    path: f.path,
+                    oldPath: f.oldPath,
+                    status: f.status,
+                  }))
+                );
+              }}
               currentBranch={currentBranch}
               isDetached={isDetached}
               commits={commits}
@@ -1612,9 +1760,16 @@ export function App(_props: Record<string, never>, ctx: Context) {
                 fileMenu.set(null);
                 commitMenu.set({ commit, x, y });
               }}
-              onFileContextMenu={(path, x, y) => {
+              onFileContextMenu={(file, x, y) => {
                 commitMenu.set(null);
-                fileMenu.set({ path, x, y });
+                fileMenu.set({
+                  path: file.path,
+                  oldPath: file.oldPath,
+                  status: file.status,
+                  source: "changes",
+                  x,
+                  y,
+                });
               }}
             />
 
@@ -1708,9 +1863,15 @@ export function App(_props: Record<string, never>, ctx: Context) {
                     deleteTagTarget.set({ name, commitHash })
                   }
                   onPushTag={(tagName) => void handlePushTag(tagName)}
-                  onFileContextMenu={(path, x, y) => {
+                  onFileContextMenu={(file, x, y) => {
                     commitMenu.set(null);
-                    fileMenu.set({ path, x, y });
+                    fileMenu.set({
+                      path: file.path,
+                      status: file.status,
+                      source: "commit",
+                      x,
+                      y,
+                    });
                   }}
                 />
               );
@@ -1762,6 +1923,7 @@ export function App(_props: Record<string, never>, ctx: Context) {
 
       <CreateBranchModal
         target={branchModalTarget}
+        currentBranch={currentBranch}
         onClose={() => branchModalTarget.set(null)}
         onCreateBranch={handleCreateBranchFromCommit}
       />
@@ -1772,11 +1934,25 @@ export function App(_props: Record<string, never>, ctx: Context) {
         onConfirmDelete={handleConfirmDeleteTag}
       />
 
+      <DiscardChangesModal
+        targets={discardTargets}
+        onClose={() => discardTargets.set(null)}
+        onConfirmDiscard={handleConfirmDiscard}
+      />
+
       <FileContextMenu
         menu={fileMenu}
         onClose={() => fileMenu.set(null)}
         onCopyRelativePath={handleCopyRelativePath}
         onCopyFullPath={handleCopyFullPath}
+        onRevealInFinder={handleRevealInFinder}
+        onOpenInEditor={handleOpenInEditor}
+        onIgnoreFile={(p) => void handleIgnoreFile(p)}
+        onDiscardFile={(f) =>
+          discardTargets.set([
+            { path: f.path, oldPath: f.oldPath, status: f.status },
+          ])
+        }
       />
     </div>
   );

@@ -61,6 +61,14 @@ export function AddRepo(path: string): Promise<git$0.RepoInfo> {
     return rpc("AddRepo", { path });
 }
 
+export function AmendCommit(path: string, summary: string, description: string, paths: string[] | null): Promise<git$0.RepoInfo> {
+    return rpc("AmendCommit", { path, summary, description, paths: paths ?? [] });
+}
+
+export function CheckoutRemoteBranch(path: string, remoteBranch: string): Promise<git$0.RepoInfo> {
+    return rpc("CheckoutRemoteBranch", { path, remoteBranch });
+}
+
 export function CommitChanges(path: string, summary: string, description: string, paths: string[] | null): Promise<git$0.RepoInfo> {
     return rpc("CommitChanges", { path, summary, description, paths: paths ?? [] });
 }
@@ -79,6 +87,26 @@ export function DeleteBranch(path: string, branch: string, force: boolean): Prom
 
 export function DeleteTag(path: string, name: string): Promise<void> {
     return rpc("DeleteTag", { path, name });
+}
+
+export function DiscardChanges(path: string, targets: git$0.DiscardTarget[]): Promise<git$0.RepoInfo> {
+    return rpc("DiscardChanges", { path, targets });
+}
+
+export function IgnoreFile(path: string, filePath: string): Promise<git$0.RepoInfo> {
+    return rpc("IgnoreFile", { path, filePath });
+}
+
+export function OpenFileInEditor(path: string, filePath: string): Promise<void> {
+    return rpc("OpenFileInEditor", { path, filePath });
+}
+
+export function RevealFileInFinder(path: string, filePath: string): Promise<void> {
+    return rpc("RevealFileInFinder", { path, filePath });
+}
+
+export function UndoLastCommit(path: string): Promise<git$0.UndoCommitResult> {
+    return rpc("UndoLastCommit", { path });
 }
 
 export function FetchRemote(path: string): Promise<git$0.RepoInfo> {

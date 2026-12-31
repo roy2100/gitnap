@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"gitnap/internal/git"
 	"gitnap/internal/store"
 	"gitnap/internal/watcher"
 )
@@ -333,6 +334,14 @@ func (a *apiServer) handleRPC(w http.ResponseWriter, r *http.Request) {
 		if err = decodeJSONBody(r, &req); err == nil {
 			res, err = a.svc.SwitchBranch(req.Path, req.Branch)
 		}
+	case "CheckoutRemoteBranch":
+		var req struct {
+			Path         string `json:"path"`
+			RemoteBranch string `json:"remoteBranch"`
+		}
+		if err = decodeJSONBody(r, &req); err == nil {
+			res, err = a.svc.CheckoutRemoteBranch(req.Path, req.RemoteBranch)
+		}
 	case "DeleteBranch":
 		var req struct {
 			Path   string `json:"path"`
@@ -379,6 +388,55 @@ func (a *apiServer) handleRPC(w http.ResponseWriter, r *http.Request) {
 		}
 		if err = decodeJSONBody(r, &req); err == nil {
 			res, err = a.svc.CommitChanges(req.Path, req.Summary, req.Description, req.Paths)
+		}
+	case "AmendCommit":
+		var req struct {
+			Path        string   `json:"path"`
+			Summary     string   `json:"summary"`
+			Description string   `json:"description"`
+			Paths       []string `json:"paths"`
+		}
+		if err = decodeJSONBody(r, &req); err == nil {
+			res, err = a.svc.AmendCommit(req.Path, req.Summary, req.Description, req.Paths)
+		}
+	case "UndoLastCommit":
+		var req struct {
+			Path string `json:"path"`
+		}
+		if err = decodeJSONBody(r, &req); err == nil {
+			res, err = a.svc.UndoLastCommit(req.Path)
+		}
+	case "DiscardChanges":
+		var req struct {
+			Path    string              `json:"path"`
+			Targets []git.DiscardTarget `json:"targets"`
+		}
+		if err = decodeJSONBody(r, &req); err == nil {
+			res, err = a.svc.DiscardChanges(req.Path, req.Targets)
+		}
+	case "IgnoreFile":
+		var req struct {
+			Path     string `json:"path"`
+			FilePath string `json:"filePath"`
+		}
+		if err = decodeJSONBody(r, &req); err == nil {
+			res, err = a.svc.IgnoreFile(req.Path, req.FilePath)
+		}
+	case "RevealFileInFinder":
+		var req struct {
+			Path     string `json:"path"`
+			FilePath string `json:"filePath"`
+		}
+		if err = decodeJSONBody(r, &req); err == nil {
+			err = a.svc.RevealFileInFinder(req.Path, req.FilePath)
+		}
+	case "OpenFileInEditor":
+		var req struct {
+			Path     string `json:"path"`
+			FilePath string `json:"filePath"`
+		}
+		if err = decodeJSONBody(r, &req); err == nil {
+			err = a.svc.OpenFileInEditor(req.Path, req.FilePath)
 		}
 	case "RevertCommit":
 		var req struct {

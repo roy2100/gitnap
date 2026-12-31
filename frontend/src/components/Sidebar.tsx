@@ -9,8 +9,10 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronRight,
+  RotateCcw,
   Search,
   Tag,
+  Trash2,
   X,
 } from "./Icons";
 import { StatusBadge, splitPath } from "./StatusBadge";
@@ -35,6 +37,12 @@ interface SidebarProps {
   onCommitDescriptionChange: (v: string) => void;
   onCommit: () => Promise<void> | void;
   isCommitting: ReadonlySignal<boolean>;
+  amendMode?: ReadonlySignal<boolean>;
+  onToggleAmend?: (next: boolean) => void;
+  undoableCommit?: ReadonlySignal<CommitSummary | null>;
+  isUndoing?: ReadonlySignal<boolean>;
+  onUndoLastCommit?: () => void;
+  onRequestDiscardAll?: () => void;
   currentBranch: ReadonlySignal<string>;
   isDetached: ReadonlySignal<boolean>;
   commits: ReadonlySignal<CommitSummary[]>;
@@ -52,7 +60,11 @@ interface SidebarProps {
   onHistoryListEl: (el: HTMLDivElement | null) => void;
   onFocusCommitFiles: () => void;
   onCommitContextMenu?: (commit: CommitSummary, x: number, y: number) => void;
-  onFileContextMenu?: (filePath: string, x: number, y: number) => void;
+  onFileContextMenu?: (
+    file: { path: string; oldPath?: string; status: string },
+    x: number,
+    y: number
+  ) => void;
 }
 
 export function changeFileKey(file: ChangedFile): string {
@@ -120,14 +132,20 @@ export function Sidebar(props: SidebarProps, ctx: Context) {
     { immediate: true }
   );
 
-  const canCommit = computed(
-    () =>
-      selectedCount.get() > 0 &&
-      props.commitSummary.get().trim().length > 0 &&
+  const canCommit = computed(() => {
+    const hasSummary = props.commitSummary.get().trim().length > 0;
+    const isAmend = Boolean(props.amendMode?.get());
+    return (
+      hasSummary &&
+      (isAmend || selectedCount.get() > 0) &&
       !props.isCommitting.get()
-  );
+    );
+  });
 
   const commitButtonLabel = computed(() => {
+    if (props.amendMode?.get()) {
+      return "Amend Last Commit";
+    }
     const branch = props.currentBranch.get();
     const detached = props.isDetached.get();
     return branch && !detached && branch !== "HEAD (unborn)"
@@ -396,8 +414,25 @@ export function Sidebar(props: SidebarProps, ctx: Context) {
                       />
                       <span>Select all</span>
                     </span>
-                    <span className="changes-select-count">
-                      {selectedCount} / {len} files
+                    <span className="changes-select-right">
+                      <span className="changes-select-count">
+                        {selectedCount} / {len} files
+                      </span>
+                      {props.onRequestDiscardAll && (
+                        <button
+                          type="button"
+                          className="changes-discard-all-btn"
+                          title="Discard all local changes..."
+                          aria-label="Discard all local changes"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            props.onRequestDiscardAll?.();
+                          }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      )}
                     </span>
                   </label>
                 );
@@ -448,8 +483,13 @@ export function Sidebar(props: SidebarProps, ctx: Context) {
                             onContextMenu={(e) => {
                               if (!props.onFileContextMenu) return;
                               e.preventDefault();
+                              const current = fileSig.peek();
                               props.onFileContextMenu(
-                                fileSig.peek().path,
+                                {
+                                  path: current.path,
+                                  oldPath: current.oldPath,
+                                  status: current.status,
+                                },
                                 e.clientX,
                                 e.clientY
                               );
@@ -530,6 +570,31 @@ export function Sidebar(props: SidebarProps, ctx: Context) {
                     }
                     onKeyDown={handleCommitInputKeyDown}
                   />
+                  {() => {
+                    if (
+                      !props.onToggleAmend ||
+                      !props.hasCommits.get() ||
+                      props.isDetached.get()
+                    ) {
+                      return null;
+                    }
+                    return (
+                      <label className="commit-amend-row">
+                        <input
+                          type="checkbox"
+                          className="file-checkbox"
+                          checked={() => Boolean(props.amendMode?.get())}
+                          disabled={props.isCommitting}
+                          onChange={(e) =>
+                            props.onToggleAmend?.(
+                              (e.currentTarget as HTMLInputElement).checked
+                            )
+                          }
+                        />
+                        <span>Amend last commit</span>
+                      </label>
+                    );
+                  }}
                   <button
                     type="submit"
                     className="btn btn-primary commit-submit-btn"
@@ -538,11 +603,43 @@ export function Sidebar(props: SidebarProps, ctx: Context) {
                   >
                     {() =>
                       props.isCommitting.get()
-                        ? "Committing..."
+                        ? props.amendMode?.get()
+                          ? "Amending..."
+                          : "Committing..."
                         : commitButtonLabel.get()
                     }
                   </button>
                 </form>
+
+                {() => {
+                  const undoCommit = props.undoableCommit?.get();
+                  if (!undoCommit || !props.onUndoLastCommit) return null;
+                  return (
+                    <div className="undo-commit-bar">
+                      <div className="undo-commit-info">
+                        <span className="undo-commit-label">Committed</span>
+                        <span
+                          className="undo-commit-subject"
+                          title={undoCommit.subject}
+                        >
+                          {undoCommit.subject}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn undo-commit-btn"
+                        disabled={() => Boolean(props.isUndoing?.get())}
+                        title="Undo last commit (keep changes staged)"
+                        onClick={() => props.onUndoLastCommit?.()}
+                      >
+                        <RotateCcw size={11} />
+                        <span>
+                          {() => (props.isUndoing?.get() ? "Undoing..." : "Undo")}
+                        </span>
+                      </button>
+                    </div>
+                  );
+                }}
               </div>
             </>
           );

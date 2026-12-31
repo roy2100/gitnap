@@ -318,6 +318,18 @@ func (s *GitService) SwitchBranch(path, branch string) (git.RepoInfo, error) {
 	})
 }
 
+func (s *GitService) CheckoutRemoteBranch(path, remoteBranch string) (git.RepoInfo, error) {
+	return observeCall("CheckoutRemoteBranch", path, func() (git.RepoInfo, error) {
+		var info git.RepoInfo
+		err := s.coord.Write(context.Background(), path, func() error {
+			var e error
+			info, e = git.CheckoutRemoteBranch(path, remoteBranch)
+			return e
+		})
+		return info, err
+	})
+}
+
 func (s *GitService) DeleteBranch(path, branch string, force bool) error {
 	return observeErr("DeleteBranch", path, func() error {
 		return s.coord.Write(context.Background(), path, func() error {
@@ -377,6 +389,66 @@ func (s *GitService) CommitChanges(path, summary, description string, paths []st
 			return e
 		})
 		return info, err
+	})
+}
+
+func (s *GitService) AmendCommit(path, summary, description string, paths []string) (git.RepoInfo, error) {
+	return observeCall("AmendCommit", path, func() (git.RepoInfo, error) {
+		var info git.RepoInfo
+		err := s.coord.Write(context.Background(), path, func() error {
+			var e error
+			info, e = git.AmendCommit(path, summary, description, paths)
+			return e
+		})
+		return info, err
+	})
+}
+
+func (s *GitService) UndoLastCommit(path string) (git.UndoCommitResult, error) {
+	return observeCall("UndoLastCommit", path, func() (git.UndoCommitResult, error) {
+		var res git.UndoCommitResult
+		err := s.coord.Write(context.Background(), path, func() error {
+			var e error
+			res, e = git.UndoLastCommit(path)
+			return e
+		})
+		return res, err
+	})
+}
+
+func (s *GitService) DiscardChanges(path string, targets []git.DiscardTarget) (git.RepoInfo, error) {
+	return observeCall("DiscardChanges", path, func() (git.RepoInfo, error) {
+		var info git.RepoInfo
+		err := s.coord.Write(context.Background(), path, func() error {
+			var e error
+			info, e = git.DiscardChanges(path, targets)
+			return e
+		})
+		return info, err
+	})
+}
+
+func (s *GitService) IgnoreFile(path, filePath string) (git.RepoInfo, error) {
+	return observeCall("IgnoreFile", path, func() (git.RepoInfo, error) {
+		var info git.RepoInfo
+		err := s.coord.Write(context.Background(), path, func() error {
+			var e error
+			info, e = git.IgnoreFile(path, filePath)
+			return e
+		})
+		return info, err
+	})
+}
+
+func (s *GitService) RevealFileInFinder(path, filePath string) error {
+	return observeErr("RevealFileInFinder", path, func() error {
+		return revealFileInFinder(path, filePath)
+	})
+}
+
+func (s *GitService) OpenFileInEditor(path, filePath string) error {
+	return observeErr("OpenFileInEditor", path, func() error {
+		return openFileInVSCode(path, filePath)
 	})
 }
 

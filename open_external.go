@@ -76,3 +76,39 @@ func openInRemote(repoPath string) error {
 	}
 	return runOpenCommand(remoteURL)
 }
+
+func resolveRepoFile(repoPath, filePath string) (string, error) {
+	dir, err := validateRepoDirectory(repoPath)
+	if err != nil {
+		return "", err
+	}
+	trimmed := strings.TrimSpace(filePath)
+	if trimmed == "" {
+		return "", fmt.Errorf("file path cannot be empty")
+	}
+	abs := filepath.Join(dir, filepath.FromSlash(trimmed))
+	rel, err := filepath.Rel(dir, abs)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("file path escapes repository root: %s", filePath)
+	}
+	if _, err := os.Lstat(abs); err != nil {
+		return "", fmt.Errorf("file does not exist: %w", err)
+	}
+	return abs, nil
+}
+
+func revealFileInFinder(repoPath, filePath string) error {
+	abs, err := resolveRepoFile(repoPath, filePath)
+	if err != nil {
+		return err
+	}
+	return runOpenCommand("-R", abs)
+}
+
+func openFileInVSCode(repoPath, filePath string) error {
+	abs, err := resolveRepoFile(repoPath, filePath)
+	if err != nil {
+		return err
+	}
+	return runOpenCommand("-a", "Visual Studio Code", abs)
+}

@@ -75,6 +75,44 @@ func ListBranches(path string) (BranchList, error) {
 		}
 	}
 
+	// Also list remote-tracking branches (excluding symbolic */HEAD refs).
+	if remOut, err := runGit(context.Background(), top,
+		"for-each-ref",
+		"--sort=-committerdate",
+		"--format=%(refname:short)%00%(symref)%00%(committerdate:relative)%00%(committerdate:unix)",
+		"refs/remotes",
+	); err == nil {
+		for _, line := range strings.Split(string(remOut), "\n") {
+			line = strings.TrimSuffix(line, "\x00")
+			if line == "" {
+				continue
+			}
+			fields := strings.SplitN(line, "\x00", 4)
+			if len(fields) < 2 {
+				continue
+			}
+			name := strings.TrimSpace(fields[0])
+			symref := strings.TrimSpace(fields[1])
+			if name == "" || symref != "" || strings.HasSuffix(name, "/HEAD") {
+				continue
+			}
+			var lastActive string
+			var lastActiveAt int64
+			if len(fields) >= 3 {
+				lastActive = fields[2]
+			}
+			if len(fields) >= 4 {
+				lastActiveAt, _ = strconv.ParseInt(strings.TrimSpace(fields[3]), 10, 64)
+			}
+			list.RemoteBranches = append(list.RemoteBranches, BranchInfo{
+				Name:         name,
+				IsCurrent:    false,
+				LastActive:   lastActive,
+				LastActiveAt: lastActiveAt,
+			})
+		}
+	}
+
 	return list, nil
 }
 
@@ -132,6 +170,38 @@ func SwitchBranch(path, branch string) (RepoInfo, error) {
 	}
 
 	if _, err := runGit(context.Background(), top, "switch", name); err != nil {
+		return RepoInfo{}, err
+	}
+	return GetRepoInfo(top)
+}
+
+// CheckoutRemoteBranch checks out a remote-tracking branch (e.g. "origin/feat").
+// If a local branch with the short name already exists, it switches to it;
+// otherwise it creates a tracking local branch via `git switch --track`.
+func CheckoutRemoteBranch(path, remoteBranch string) (RepoInfo, error) {
+	top, err := ValidateRepo(path)
+	if err != nil {
+		return RepoInfo{}, err
+	}
+
+	ref := strings.TrimSpace(remoteBranch)
+	if ref == "" || strings.HasPrefix(ref, "-") || !strings.Contains(ref, "/") {
+		return RepoInfo{}, fmt.Errorf("invalid remote branch %q", remoteBranch)
+	}
+	if _, err := runGit(context.Background(), top, "rev-parse", "--verify", "refs/remotes/"+ref); err != nil {
+		return RepoInfo{}, fmt.Errorf("remote branch %q not found", ref)
+	}
+
+	parts := strings.SplitN(ref, "/", 2)
+	localName := parts[1]
+	if _, err := runGit(context.Background(), top, "rev-parse", "--verify", "refs/heads/"+localName); err == nil {
+		if _, err := runGit(context.Background(), top, "switch", localName); err != nil {
+			return RepoInfo{}, err
+		}
+		return GetRepoInfo(top)
+	}
+
+	if _, err := runGit(context.Background(), top, "switch", "--track", ref); err != nil {
 		return RepoInfo{}, err
 	}
 	return GetRepoInfo(top)
