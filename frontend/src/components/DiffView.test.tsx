@@ -257,4 +257,87 @@ describe("DiffView", () => {
 
     unmount();
   });
+
+  function mockScrollViewport(width = 800, height = 600) {
+    const cwSpy = vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockReturnValue(width);
+    const chSpy = vi
+      .spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockReturnValue(height);
+    return () => {
+      cwSpy.mockRestore();
+      chSpy.mockRestore();
+    };
+  }
+
+  it("keeps .diff-scroll mounted across diff switches and same-file updates", async () => {
+    vi.useFakeTimers();
+    const restoreViewport = mockScrollViewport();
+    try {
+      const { diff, unmount } = setupDiffView(SAMPLE_DIFF);
+      await Promise.resolve();
+
+      const scrollElBefore = container.querySelector(".diff-scroll");
+      expect(scrollElBefore).not.toBeNull();
+      expect(container.textContent).toContain("const beta = alpha + 1;");
+
+      // Simulate an external agent writing new content to the same file
+      const updatedSameFile: DiffResult = {
+        ...SAMPLE_DIFF,
+        additions: 1,
+        deletions: 0,
+        hunks: [
+          {
+            header: "@@ -1,2 +1,3 @@",
+            oldStart: 1,
+            oldCount: 2,
+            newStart: 1,
+            newCount: 3,
+            lines: [
+              { type: "context", oldLine: 1, newLine: 1, content: "const alpha = 1;" },
+              { type: "add", oldLine: 0, newLine: 2, content: "const gamma = 42;" },
+            ],
+          },
+        ],
+      };
+
+      diff.set(updatedSameFile);
+      vi.advanceTimersByTime(40);
+      await Promise.resolve();
+
+      const scrollElAfter = container.querySelector(".diff-scroll");
+      expect(scrollElAfter).toBe(scrollElBefore);
+      expect(container.textContent).toContain("const gamma = 42;");
+      expect(container.textContent).not.toContain("const beta = alpha + 1;");
+
+      unmount();
+    } finally {
+      restoreViewport();
+      vi.useRealTimers();
+    }
+  });
+
+  it("recovers from empty/no-hunks state back to a populated diff without rendering blank", async () => {
+    const restoreViewport = mockScrollViewport();
+    try {
+      const { diff, unmount } = setupDiffView(null);
+      expect(container.querySelector(".diff-scroll")).toBeNull();
+      expect(container.textContent).toContain("No file selected");
+
+      diff.set({ ...SAMPLE_DIFF, hunks: [], message: "No textual changes" });
+      expect(container.textContent).toContain("No textual diff");
+
+      diff.set(SAMPLE_DIFF);
+      await Promise.resolve();
+
+      expect(container.querySelector(".diff-scroll")).not.toBeNull();
+      expect(container.querySelectorAll(".diff-line-row").length).toBeGreaterThan(0);
+      expect(container.textContent).toContain("export { alpha, beta };");
+
+      unmount();
+    } finally {
+      restoreViewport();
+    }
+  });
 });

@@ -29,7 +29,11 @@ declare global {
     }
 }
 
-async function rpc<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+async function rpc<T>(
+    method: string,
+    params: Record<string, unknown> = {},
+    signal?: AbortSignal
+): Promise<T> {
     const bridge = typeof window !== "undefined" ? window.__macwebshell : undefined;
     const base = bridge?.backendURL ?? "";
     const headers: Record<string, string> = {
@@ -43,6 +47,7 @@ async function rpc<T>(method: string, params: Record<string, unknown> = {}): Pro
         method: "POST",
         headers,
         body: JSON.stringify(params),
+        signal,
     });
 
     const data = await resp.json().catch(() => ({}));
@@ -72,8 +77,8 @@ export function GetCommitDetail(path: string, hash: string): Promise<git$0.Commi
     return rpc("GetCommitDetail", { path, hash });
 }
 
-export function GetCommitFileDiff(path: string, hash: string, filePath: string, oldPath: string, ignoreWhitespace: boolean, forceLoad: boolean): Promise<git$0.DiffResult> {
-    return rpc("GetCommitFileDiff", { path, hash, filePath, oldPath, ignoreWhitespace, forceLoad });
+export function GetCommitFileDiff(path: string, hash: string, filePath: string, oldPath: string, ignoreWhitespace: boolean, forceLoad: boolean, signal?: AbortSignal): Promise<git$0.DiffResult> {
+    return rpc("GetCommitFileDiff", { path, hash, filePath, oldPath, ignoreWhitespace, forceLoad }, signal);
 }
 
 export function GetCommits(path: string, skip: number, limit: number, query: string): Promise<git$0.CommitSummary[] | null> {
@@ -108,8 +113,8 @@ export function GetWorkingChanges(path: string): Promise<git$0.ChangedFile[] | n
     return rpc("GetWorkingChanges", { path });
 }
 
-export function GetWorkingFileDiff(path: string, filePath: string, oldPath: string, status: string, ignoreWhitespace: boolean, forceLoad: boolean): Promise<git$0.DiffResult> {
-    return rpc("GetWorkingFileDiff", { path, filePath, oldPath, status, ignoreWhitespace, forceLoad });
+export function GetWorkingFileDiff(path: string, filePath: string, oldPath: string, status: string, ignoreWhitespace: boolean, forceLoad: boolean, signal?: AbortSignal): Promise<git$0.DiffResult> {
+    return rpc("GetWorkingFileDiff", { path, filePath, oldPath, status, ignoreWhitespace, forceLoad }, signal);
 }
 
 export function ListBranches(path: string): Promise<git$0.BranchList> {
@@ -156,4 +161,114 @@ export function SetDiffPreferences(viewMode: string, ignoreWhitespace: boolean):
 
 export function SwitchBranch(path: string, branch: string): Promise<git$0.RepoInfo> {
     return rpc("SwitchBranch", { path, branch });
+}
+
+export interface RepoChangeEvent {
+    repo: string;
+    generation: number;
+    kind: "worktree" | "git";
+}
+
+export function SubscribeRepoEvents(
+    repoPath: string,
+    onEvent: (ev: RepoChangeEvent) => void,
+    onConnectionChange?: (connected: boolean) => void
+): () => void {
+    let closed = false;
+    let controller: AbortController | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
+
+    const scheduleReconnect = () => {
+        if (closed) return;
+        const delay = attempt === 0 ? 1000 : attempt === 1 ? 2000 : 5000;
+        attempt = Math.min(attempt + 1, 3);
+        reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
+            void connect();
+        }, delay);
+    };
+
+    const connect = async () => {
+        if (closed) return;
+        const bridge = typeof window !== "undefined" ? window.__macwebshell : undefined;
+        const base = bridge?.backendURL ?? "";
+        const headers: Record<string, string> = {
+            Accept: "text/event-stream",
+        };
+        if (bridge?.backendToken) {
+            headers["X-MacWebShell-Token"] = bridge.backendToken;
+        }
+
+        controller = new AbortController();
+        try {
+            const resp = await fetch(
+                `${base}/api/events?repo=${encodeURIComponent(repoPath)}`,
+                {
+                    method: "GET",
+                    headers,
+                    signal: controller.signal,
+                }
+            );
+            if (!resp.ok || !resp.body) {
+                onConnectionChange?.(false);
+                scheduleReconnect();
+                return;
+            }
+
+            attempt = 0;
+            onConnectionChange?.(true);
+
+            const reader = resp.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = "";
+
+            while (!closed) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+
+                let sepIdx = buffer.indexOf("\n\n");
+                while (sepIdx >= 0) {
+                    const frame = buffer.slice(0, sepIdx);
+                    buffer = buffer.slice(sepIdx + 2);
+                    for (const line of frame.split("\n")) {
+                        if (line.startsWith("data:")) {
+                            const raw = line.slice(5).trim();
+                            if (!raw) continue;
+                            try {
+                                const parsed = JSON.parse(raw) as RepoChangeEvent;
+                                if (parsed && typeof parsed.repo === "string") {
+                                    onEvent(parsed);
+                                }
+                            } catch {
+                                // Ignore malformed SSE frames.
+                            }
+                        }
+                    }
+                    sepIdx = buffer.indexOf("\n\n");
+                }
+            }
+        } catch {
+            // Aborted or network disconnect; handled below.
+        } finally {
+            controller = null;
+            if (!closed) {
+                onConnectionChange?.(false);
+                scheduleReconnect();
+            }
+        }
+    };
+
+    void connect();
+
+    return () => {
+        closed = true;
+        if (reconnectTimer !== null) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+        }
+        controller?.abort();
+        controller = null;
+    };
 }

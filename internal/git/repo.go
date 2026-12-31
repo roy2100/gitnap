@@ -46,12 +46,17 @@ func ValidateRepo(path string) (string, error) {
 // GetRepoSnapshot collects repository metadata, sync status, and working-tree
 // changes in a single `git status --porcelain=v2 --branch -z -uall` invocation.
 func GetRepoSnapshot(path string) (RepoSnapshot, error) {
+	return GetRepoSnapshotContext(context.Background(), path)
+}
+
+// GetRepoSnapshotContext is the context-aware variant of GetRepoSnapshot.
+func GetRepoSnapshotContext(ctx context.Context, path string) (RepoSnapshot, error) {
 	top, err := resolveRepoRoot(path)
 	if err != nil {
 		return RepoSnapshot{}, err
 	}
 
-	out, err := runGit(context.Background(), top, "status", "--porcelain=v2", "--branch", "-z", "-uall")
+	out, err := runGit(ctx, top, "status", "--porcelain=v2", "--branch", "-z", "-uall")
 	if err != nil {
 		return RepoSnapshot{}, err
 	}
@@ -120,27 +125,57 @@ func GetWorkingChanges(path string) ([]ChangedFile, error) {
 	return ParseStatusPorcelainZ(out), nil
 }
 
+func isMissingHeadError(err error) bool {
+	var gitErr *GitError
+	if !errors.As(err, &gitErr) {
+		return false
+	}
+	stderr := gitErr.Stderr
+	return strings.Contains(stderr, "ambiguous argument 'HEAD'") ||
+		strings.Contains(stderr, "bad revision 'HEAD'") ||
+		strings.Contains(stderr, "unknown revision")
+}
+
 // GetWorkingFileDiff computes the diff for a file in Changes (comparing working tree + index vs HEAD).
 func GetWorkingFileDiff(path, filePath, oldPath, status string, ignoreWhitespace, forceLoad bool) (DiffResult, error) {
+	return GetWorkingFileDiffContext(context.Background(), path, filePath, oldPath, status, ignoreWhitespace, forceLoad)
+}
+
+// GetWorkingFileDiffContext is the context-aware variant of GetWorkingFileDiff.
+func GetWorkingFileDiffContext(ctx context.Context, path, filePath, oldPath, status string, ignoreWhitespace, forceLoad bool) (DiffResult, error) {
 	if status == "?" {
-		res, err := BuildUntrackedFileDiff(path, filePath, forceLoad)
-		if err != nil {
-			return DiffResult{}, err
+		// Verify the file is still untracked: an external git add/commit may have
+		// started tracking it since the sidebar snapshot was taken.
+		if _, err := runGit(ctx, path, "ls-files", "--error-unmatch", "--", filePath); err != nil {
+			if ctx.Err() != nil {
+				return DiffResult{}, ctx.Err()
+			}
+			res, err := BuildUntrackedFileDiff(path, filePath, forceLoad)
+			if err != nil {
+				return DiffResult{}, err
+			}
+			res.ImageDiff = buildWorkingImageDiff(path, filePath, oldPath, status, false, forceLoad)
+			return res, nil
 		}
-		res.ImageDiff = buildWorkingImageDiff(path, filePath, oldPath, status, false, forceLoad)
-		return res, nil
+		// File is now tracked in the index; fall through to diff against HEAD.
+		status = "M"
 	}
 
-	hasHead := true
-	if _, err := runGit(context.Background(), path, "rev-parse", "--verify", "HEAD"); err != nil {
-		hasHead = false
+	res, err := runWorkingDiffAgainstRev(ctx, path, filePath, oldPath, status, "HEAD", true, ignoreWhitespace, forceLoad)
+	if err != nil && isMissingHeadError(err) {
+		return runWorkingDiffAgainstRev(ctx, path, filePath, oldPath, status, emptyTreeHash, false, ignoreWhitespace, forceLoad)
 	}
-	return GetWorkingFileDiffWithHead(path, filePath, oldPath, status, hasHead, ignoreWhitespace, forceLoad)
+	return res, err
 }
 
 // GetWorkingFileDiffWithHead computes a working-tree file diff when the caller
 // already knows whether HEAD exists, avoiding a redundant `rev-parse --verify HEAD`.
 func GetWorkingFileDiffWithHead(path, filePath, oldPath, status string, hasHead, ignoreWhitespace, forceLoad bool) (DiffResult, error) {
+	return GetWorkingFileDiffWithHeadContext(context.Background(), path, filePath, oldPath, status, hasHead, ignoreWhitespace, forceLoad)
+}
+
+// GetWorkingFileDiffWithHeadContext is the context-aware variant of GetWorkingFileDiffWithHead.
+func GetWorkingFileDiffWithHeadContext(ctx context.Context, path, filePath, oldPath, status string, hasHead, ignoreWhitespace, forceLoad bool) (DiffResult, error) {
 	if status == "?" {
 		res, err := BuildUntrackedFileDiff(path, filePath, forceLoad)
 		if err != nil {
@@ -150,13 +185,20 @@ func GetWorkingFileDiffWithHead(path, filePath, oldPath, status string, hasHead,
 		return res, nil
 	}
 
-	args := []string{"diff"}
+	rev := emptyTreeHash
 	if hasHead {
-		args = append(args, "HEAD")
-	} else {
-		args = append(args, emptyTreeHash)
+		rev = "HEAD"
 	}
-	args = append(args, "--no-color", "--unified=3", "-M")
+	return runWorkingDiffAgainstRev(ctx, path, filePath, oldPath, status, rev, hasHead, ignoreWhitespace, forceLoad)
+}
+
+func runWorkingDiffAgainstRev(ctx context.Context, path, filePath, oldPath, status, rev string, hasHead, ignoreWhitespace, forceLoad bool) (DiffResult, error) {
+	args := []string{"diff", rev, "--no-color", "--unified=3"}
+	// Rename detection only helps when the caller knows an old path; skip -M
+	// otherwise to avoid paying for similarity analysis on every file.
+	if oldPath != "" && oldPath != filePath {
+		args = append(args, "-M")
+	}
 	if ignoreWhitespace {
 		args = append(args, "-w")
 	}
@@ -170,9 +212,9 @@ func GetWorkingFileDiffWithHead(path, filePath, oldPath, status string, hasHead,
 	var raw []byte
 	var err error
 	if forceLoad {
-		raw, err = runGit(context.Background(), path, args...)
+		raw, err = runGit(ctx, path, args...)
 	} else {
-		raw, err = runGitBounded(context.Background(), path, MaxDiffBytes, MaxDiffLines, args...)
+		raw, err = runGitBounded(ctx, path, MaxDiffBytes, MaxDiffLines, args...)
 	}
 	if err != nil {
 		return DiffResult{}, err
@@ -303,6 +345,11 @@ func GetCommitDetail(path, hash string) (CommitDetail, error) {
 
 // GetCommitFileDiff returns the parsed diff for a single file in a commit.
 func GetCommitFileDiff(path, hash, filePath, oldPath string, ignoreWhitespace, forceLoad bool) (DiffResult, error) {
+	return GetCommitFileDiffContext(context.Background(), path, hash, filePath, oldPath, ignoreWhitespace, forceLoad)
+}
+
+// GetCommitFileDiffContext is the context-aware variant of GetCommitFileDiff.
+func GetCommitFileDiffContext(ctx context.Context, path, hash, filePath, oldPath string, ignoreWhitespace, forceLoad bool) (DiffResult, error) {
 	args := []string{"show", "--first-parent", "-m", "--format=", "--unified=3", "--no-color"}
 	// Rename detection only helps when the caller knows an old path; skip -M
 	// otherwise to avoid paying for similarity analysis on every file.
@@ -322,9 +369,9 @@ func GetCommitFileDiff(path, hash, filePath, oldPath string, ignoreWhitespace, f
 	var raw []byte
 	var err error
 	if forceLoad {
-		raw, err = runGit(context.Background(), path, args...)
+		raw, err = runGit(ctx, path, args...)
 	} else {
-		raw, err = runGitBounded(context.Background(), path, MaxDiffBytes, MaxDiffLines, args...)
+		raw, err = runGitBounded(ctx, path, MaxDiffBytes, MaxDiffLines, args...)
 	}
 	if err != nil {
 		return DiffResult{}, err

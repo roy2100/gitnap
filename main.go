@@ -186,9 +186,14 @@ func main() {
 
 	addr := listenAddr()
 	token := strings.TrimSpace(os.Getenv("MACWEBSHELL_TOKEN"))
+	shutdownCh := make(chan struct{})
+	apiSrv := newAPIServer(gitService, repoStore, token)
+	apiSrv.setShutdownSignal(shutdownCh)
+	defer apiSrv.Close()
+
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           newAPIServer(gitService, repoStore, token).Handler(),
+		Handler:           apiSrv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -197,6 +202,8 @@ func main() {
 	go func() {
 		sig := <-sigCh
 		slog.Info("gitnap-core shutting down", "signal", sig.String(), "uptime_ms", time.Since(appStart).Milliseconds())
+		close(shutdownCh)
+		apiSrv.Close()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)

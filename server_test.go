@@ -1,14 +1,21 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"gitnap/internal/store"
+	"gitnap/internal/watcher"
 )
 
 func newTestAPIServer(t *testing.T, token string) (*apiServer, http.Handler) {
@@ -88,5 +95,73 @@ func TestAPIServerRPCListRepos(t *testing.T) {
 	}
 	if len(payload.Result.Repos) != 0 {
 		t.Fatalf("expected 0 repos, got %d", len(payload.Result.Repos))
+	}
+}
+
+func TestAPIServerEventsStreamsRepoChange(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	apiSrv, h := newTestAPIServer(t, "stream-token")
+	apiSrv.watcherMgr = watcher.NewManager(watcher.Config{
+		Debounce: 40 * time.Millisecond,
+		MaxWait:  200 * time.Millisecond,
+	})
+	defer apiSrv.Close()
+
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodGet,
+		ts.URL+"/api/events?repo="+url.QueryEscape(repo),
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-MacWebShell-Token", "stream-token")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("SSE connect failed: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for SSE stream, got %d", resp.StatusCode)
+	}
+
+	scanner := bufio.NewScanner(resp.Body)
+	// Read initial ": connected" comment.
+	if !scanner.Scan() || !strings.HasPrefix(scanner.Text(), ": connected") {
+		t.Fatalf("expected initial connected comment, got %q (err=%v)", scanner.Text(), scanner.Err())
+	}
+
+	// Mutate a file in the watched repo.
+	if err := os.WriteFile(filepath.Join(repo, "hello.txt"), []byte("world\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotEvent watcher.RepoEvent
+	for scanner.Scan() {
+		line := scanner.Text()
+		if strings.HasPrefix(line, "data:") {
+			raw := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			if err := json.Unmarshal([]byte(raw), &gotEvent); err != nil {
+				t.Fatalf("unmarshal SSE payload %q: %v", raw, err)
+			}
+			break
+		}
+	}
+
+	if gotEvent.Repo != filepath.Clean(repo) || gotEvent.Kind != watcher.KindWorktree || gotEvent.Generation < 1 {
+		t.Fatalf("unexpected SSE repo event: %+v", gotEvent)
 	}
 }

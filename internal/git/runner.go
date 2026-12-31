@@ -83,8 +83,11 @@ func runGitNetwork(ctx context.Context, repoPath string, args ...string) ([]byte
 func runGitBounded(ctx context.Context, repoPath string, maxBytes, maxLines int, args ...string) ([]byte, error) {
 	start := time.Now()
 	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.Background(), defaultGitTimeout)
+		ctx, cancel = context.WithTimeout(ctx, defaultGitTimeout)
 		defer cancel()
 	}
 
@@ -173,8 +176,11 @@ func runGitBounded(ctx context.Context, repoPath string, maxBytes, maxLines int,
 func runGitWithTimeout(ctx context.Context, repoPath string, timeout time.Duration, extraEnv []string, args ...string) ([]byte, error) {
 	start := time.Now()
 	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.Background(), timeout)
+		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
 

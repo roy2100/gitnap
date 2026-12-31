@@ -69,6 +69,10 @@ function formatError(err: unknown): string {
   return String(err);
 }
 
+function changesListSignature(list: ChangedFile[]): string {
+  return list.map((f) => `${changeFileKey(f)}:${f.rawStatus}`).join("\n");
+}
+
 export function App(_props: Record<string, never>, ctx: Context) {
   const repos = signal<RepoEntry[]>([]);
   const activeRepoPath = signal("");
@@ -226,10 +230,20 @@ export function App(_props: Record<string, never>, ctx: Context) {
   let detailSeq = 0;
   let pendingCommitHash = "";
   let diffSeq = 0;
+  let activeDiffAbort: AbortController | null = null;
+  ctx.defer(() => {
+    activeDiffAbort?.abort();
+    activeDiffAbort = null;
+  });
   let lastRefreshMs = Date.now();
   let skipNextRepoLoadPath = "";
   let skipNextDiffKey = "";
   let lastLoadedCommitFilter: string | null = null;
+  let changesSnapshotVersion = 0;
+  let reconciledSnapshotVersion = -1;
+  let reconciledChangeKey = "";
+  let isReconcilingChanges = false;
+  let sseConnected = false;
 
   let historyListEl: HTMLDivElement | null = null;
   let commitFilesListEl: HTMLDivElement | null = null;
@@ -246,6 +260,92 @@ export function App(_props: Record<string, never>, ctx: Context) {
     { immediate: false }
   );
 
+  const reconcileStaleWorkingChange = async (
+    repoPath: string,
+    file: ChangedFile
+  ) => {
+    if (
+      !repoPath ||
+      repoPath !== activeRepoPath.peek() ||
+      activeTab.peek() !== "changes" ||
+      isRefreshing.peek() ||
+      isReconcilingChanges
+    ) {
+      return;
+    }
+    const key = changeFileKey(file);
+    if (
+      reconciledSnapshotVersion === changesSnapshotVersion &&
+      reconciledChangeKey === key
+    ) {
+      return;
+    }
+    reconciledSnapshotVersion = changesSnapshotVersion;
+    reconciledChangeKey = key;
+    isReconcilingChanges = true;
+    const seq = repoSeq;
+    try {
+      const snap = await GitService.GetRepoSnapshot(repoPath);
+      if (
+        ctx.signal.aborted ||
+        seq !== repoSeq ||
+        repoPath !== activeRepoPath.peek()
+      ) {
+        return;
+      }
+      const nextChanges = snap.changes ?? [];
+      if (changesListSignature(nextChanges) === changesListSignature(changes.peek())) {
+        return;
+      }
+      const nextSeq = ++repoSeq;
+      const info = snap.info;
+      changesSnapshotVersion += 1;
+      lastRefreshMs = Date.now();
+      prewarmHighlighter(nextChanges.map((c) => c.path));
+
+      const currentKeys = new Set(nextChanges.map(changeFileKey));
+      const curChange = selectedChange.peek();
+      const nextChange = curChange
+        ? (nextChanges.find(
+            (f) => changeFileKey(f) === changeFileKey(curChange)
+          ) ??
+          nextChanges[0] ??
+          null)
+        : (nextChanges[0] ?? null);
+
+      batch(() => {
+        repoInfo.set(info);
+        changes.set(nextChanges);
+        lastRefreshedAt.set(new Date());
+        uncheckedKeys.update((prev) => {
+          if (prev.size === 0) return prev;
+          const next = new Set<string>();
+          for (const k of prev) {
+            if (currentKeys.has(k)) next.add(k);
+          }
+          return next.size === prev.size ? prev : next;
+        });
+        selectedChange.set(nextChange);
+      });
+
+      void loadSecondaryRepoData(
+        repoPath,
+        info,
+        debouncedCommitFilter.peek(),
+        true,
+        nextSeq
+      ).catch((err) => {
+        if (nextSeq === repoSeq) {
+          appError.set(formatError(err));
+        }
+      });
+    } catch {
+      // Ignore background reconciliation failures; user-facing error is already shown.
+    } finally {
+      isReconcilingChanges = false;
+    }
+  };
+
   const loadWorkingDiff = async (
     repoPath: string,
     file: ChangedFile | null,
@@ -253,6 +353,8 @@ export function App(_props: Record<string, never>, ctx: Context) {
     force: boolean
   ) => {
     const seq = ++diffSeq;
+    activeDiffAbort?.abort();
+    activeDiffAbort = null;
     if (!repoPath || !file) {
       batch(() => {
         diff.set(null);
@@ -261,6 +363,9 @@ export function App(_props: Record<string, never>, ctx: Context) {
       });
       return;
     }
+
+    const controller = new AbortController();
+    activeDiffAbort = controller;
 
     batch(() => {
       diffLoading.set(true);
@@ -273,17 +378,31 @@ export function App(_props: Record<string, never>, ctx: Context) {
         file.oldPath ?? "",
         file.status,
         hideWs,
-        force
+        force,
+        controller.signal
       );
-      if (seq !== diffSeq) return;
+      if (seq !== diffSeq || controller.signal.aborted) return;
       diff.set(res);
+
+      const isEmptyDiff =
+        !res.isBinary &&
+        !res.isTooLarge &&
+        !res.imageDiff &&
+        (!res.hunks || res.hunks.length === 0);
+      if (isEmptyDiff) {
+        void reconcileStaleWorkingChange(repoPath, file);
+      }
     } catch (err) {
-      if (seq !== diffSeq) return;
+      if (seq !== diffSeq || controller.signal.aborted) return;
       batch(() => {
         diff.set(null);
         diffError.set(formatError(err));
       });
+      void reconcileStaleWorkingChange(repoPath, file);
     } finally {
+      if (activeDiffAbort === controller) {
+        activeDiffAbort = null;
+      }
       if (seq === diffSeq) {
         diffLoading.set(false);
       }
@@ -298,6 +417,8 @@ export function App(_props: Record<string, never>, ctx: Context) {
     force: boolean
   ) => {
     const seq = ++diffSeq;
+    activeDiffAbort?.abort();
+    activeDiffAbort = null;
     if (!repoPath || !hash || !file) {
       batch(() => {
         diff.set(null);
@@ -326,6 +447,9 @@ export function App(_props: Record<string, never>, ctx: Context) {
       return;
     }
 
+    const controller = new AbortController();
+    activeDiffAbort = controller;
+
     batch(() => {
       diffLoading.set(true);
       diffError.set("");
@@ -337,18 +461,22 @@ export function App(_props: Record<string, never>, ctx: Context) {
         file.path,
         file.oldPath ?? "",
         hideWs,
-        force
+        force,
+        controller.signal
       );
-      if (seq !== diffSeq) return;
+      if (seq !== diffSeq || controller.signal.aborted) return;
       commitFileDiffCache.set(cacheKey, res);
       diff.set(res);
     } catch (err) {
-      if (seq !== diffSeq) return;
+      if (seq !== diffSeq || controller.signal.aborted) return;
       batch(() => {
         diff.set(null);
         diffError.set(formatError(err));
       });
     } finally {
+      if (activeDiffAbort === controller) {
+        activeDiffAbort = null;
+      }
       if (seq === diffSeq) {
         diffLoading.set(false);
       }
@@ -547,6 +675,7 @@ export function App(_props: Record<string, never>, ctx: Context) {
 
       const info = snap.info;
       const safeChanges = snap.changes ?? [];
+      changesSnapshotVersion += 1;
       prewarmHighlighter(safeChanges.map((c) => c.path));
       lastRefreshMs = Date.now();
 
@@ -629,6 +758,7 @@ export function App(_props: Record<string, never>, ctx: Context) {
 
         skipNextRepoLoadPath = initialPath;
         lastLoadedCommitFilter = "";
+        changesSnapshotVersion += 1;
         lastRefreshMs = Date.now();
         prewarmHighlighter(safeChanges.map((c) => c.path));
 
@@ -777,12 +907,16 @@ export function App(_props: Record<string, never>, ctx: Context) {
     if (!result) return;
 
     if (activeTab.peek() === "changes") {
-      await loadWorkingDiff(
-        repoPath,
-        result.nextChange,
-        ignoreWhitespace.peek(),
-        forceLoadDiff.peek()
-      );
+      // loadRepositoryData already updated selectedChange to a fresh object
+      // reference (triggering the diff watcher once) when nextChange !== null.
+      if (!result.nextChange && (diff.peek() !== null || diffError.peek())) {
+        await loadWorkingDiff(
+          repoPath,
+          null,
+          ignoreWhitespace.peek(),
+          forceLoadDiff.peek()
+        );
+      }
     } else if (result.nextHash) {
       const curFile = selectedCommitFile.peek();
       await loadCommitDetail(
@@ -792,6 +926,102 @@ export function App(_props: Record<string, never>, ctx: Context) {
       );
     }
   };
+
+  const refreshWorktreeSnapshotOnly = async (repoPath: string) => {
+    if (!repoPath || repoPath !== activeRepoPath.peek() || isRefreshing.peek()) {
+      return;
+    }
+    const seq = repoSeq;
+    try {
+      const snap = await GitService.GetRepoSnapshot(repoPath);
+      if (
+        ctx.signal.aborted ||
+        seq !== repoSeq ||
+        repoPath !== activeRepoPath.peek()
+      ) {
+        return;
+      }
+      const info = snap.info;
+      const safeChanges = snap.changes ?? [];
+      changesSnapshotVersion += 1;
+      lastRefreshMs = Date.now();
+      prewarmHighlighter(safeChanges.map((c) => c.path));
+
+      const currentKeys = new Set(safeChanges.map(changeFileKey));
+      const curChange = selectedChange.peek();
+      const nextChange = curChange
+        ? (safeChanges.find(
+            (f) => changeFileKey(f) === changeFileKey(curChange)
+          ) ??
+          safeChanges[0] ??
+          null)
+        : (safeChanges[0] ?? null);
+
+      batch(() => {
+        repoInfo.set(info);
+        changes.set(safeChanges);
+        lastRefreshedAt.set(new Date());
+        uncheckedKeys.update((prev) => {
+          if (prev.size === 0) return prev;
+          const next = new Set<string>();
+          for (const k of prev) {
+            if (currentKeys.has(k)) next.add(k);
+          }
+          return next.size === prev.size ? prev : next;
+        });
+        selectedChange.set(nextChange);
+      });
+    } catch {
+      // Ignore transient watcher refresh errors; manual/focus refresh remains available.
+    }
+  };
+
+  const handleRepoWatcherEvent = async (
+    repoPath: string,
+    kind: "worktree" | "git"
+  ) => {
+    if (
+      !repoPath ||
+      repoPath !== activeRepoPath.peek() ||
+      isCommitting.peek() ||
+      syncAction.peek() !== null ||
+      addModalOpen.peek() ||
+      branchToDelete.peek() !== null
+    ) {
+      return;
+    }
+    if (kind === "git") {
+      await loadRepositoryData(repoPath, debouncedCommitFilter.peek(), true);
+    } else {
+      await refreshWorktreeSnapshotOnly(repoPath);
+    }
+  };
+
+  // Subscribe to backend SSE watcher events for the active repository.
+  ctx.watch(
+    activeRepoPath,
+    (repoPath, onCleanup) => {
+      if (!repoPath) {
+        sseConnected = false;
+        return;
+      }
+      const unsub = GitService.SubscribeRepoEvents(
+        repoPath,
+        (ev) => {
+          if (ctx.signal.aborted || ev.repo !== activeRepoPath.peek()) return;
+          void handleRepoWatcherEvent(repoPath, ev.kind);
+        },
+        (connected) => {
+          sseConnected = connected;
+        }
+      );
+      onCleanup(() => {
+        sseConnected = false;
+        unsub();
+      });
+    },
+    { immediate: true }
+  );
 
   // Auto-refresh on window focus
   const onWindowFocus = () => {
@@ -803,7 +1033,8 @@ export function App(_props: Record<string, never>, ctx: Context) {
     ) {
       return;
     }
-    if (Date.now() - lastRefreshMs < 2000) return;
+    const minIntervalMs = sseConnected ? 5000 : 2000;
+    if (Date.now() - lastRefreshMs < minIntervalMs) return;
     void handleRefresh();
   };
   window.addEventListener("focus", onWindowFocus);
@@ -927,10 +1158,15 @@ export function App(_props: Record<string, never>, ctx: Context) {
         debouncedCommitFilter.peek(),
         false
       );
-      if (res && activeTab.peek() === "changes") {
+      if (
+        res &&
+        activeTab.peek() === "changes" &&
+        !res.nextChange &&
+        (diff.peek() !== null || diffError.peek())
+      ) {
         await loadWorkingDiff(
           repoPath,
-          res.nextChange,
+          null,
           ignoreWhitespace.peek(),
           false
         );

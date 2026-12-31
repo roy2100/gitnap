@@ -55,51 +55,44 @@ interface DiffViewProps {
   emptyDescription?: ReadonlySignal<string> | string;
 }
 
-interface SplitRow {
-  kind: "context" | "pair";
-  left?: { line: DiffLine; spans: RenderedSpan[] };
-  right?: { line: DiffLine; spans: RenderedSpan[] };
+interface SplitSide {
+  line: DiffLine;
+  lineIndex: number;
 }
 
-function buildSplitRows(
-  hunk: DiffHunk,
-  highlighted?: HighlightedHunk
-): SplitRow[] {
+interface SplitRow {
+  kind: "context" | "pair";
+  left?: SplitSide;
+  right?: SplitSide;
+}
+
+function buildSplitRows(hunk: DiffHunk): SplitRow[] {
   const lines = hunk.lines ?? [];
   const rows: SplitRow[] = [];
   let i = 0;
 
-  const getSpans = (idx: number, line: DiffLine): RenderedSpan[] => {
-    const pre = highlighted?.lines[idx];
-    if (pre) return pre;
-    if (line.segments && line.segments.length > 0) {
-      return line.segments.map((s) => ({ text: s.text, changed: s.changed }));
-    }
-    return [{ text: line.content, changed: false }];
-  };
-
   while (i < lines.length) {
     const line = lines[i];
     if (line.type === "context") {
-      const spans = getSpans(i, line);
+      const side: SplitSide = { line, lineIndex: i };
       rows.push({
         kind: "context",
-        left: { line, spans },
-        right: { line, spans },
+        left: side,
+        right: side,
       });
       i++;
       continue;
     }
 
-    const dels: { line: DiffLine; spans: RenderedSpan[] }[] = [];
+    const dels: SplitSide[] = [];
     while (i < lines.length && lines[i].type === "del") {
-      dels.push({ line: lines[i], spans: getSpans(i, lines[i]) });
+      dels.push({ line: lines[i], lineIndex: i });
       i++;
     }
 
-    const adds: { line: DiffLine; spans: RenderedSpan[] }[] = [];
+    const adds: SplitSide[] = [];
     while (i < lines.length && lines[i].type === "add") {
-      adds.push({ line: lines[i], spans: getSpans(i, lines[i]) });
+      adds.push({ line: lines[i], lineIndex: i });
       i++;
     }
 
@@ -114,6 +107,17 @@ function buildSplitRows(
   }
 
   return rows;
+}
+
+function resolveLineSpans(
+  highlightedSpans: RenderedSpan[] | null,
+  line: DiffLine
+): RenderedSpan[] {
+  if (highlightedSpans) return highlightedSpans;
+  if (line.segments && line.segments.length > 0) {
+    return line.segments.map((s) => ({ text: s.text, changed: s.changed }));
+  }
+  return [{ text: line.content, changed: false }];
 }
 
 function renderSpans(
@@ -220,7 +224,7 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
       Boolean(error) ||
       !isHighlightableDiff(diff) ||
       propCachedHighlight !== null ||
-      cur.diff === null;
+      !isHighlightableDiff(cur.diff);
 
     if (cur.diff === diff) {
       return {
@@ -326,7 +330,7 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
       }
 
       const prevDiff = rendered.peek().diff;
-      const shouldHold = prevDiff !== null && prevDiff !== diff;
+      const shouldHold = isHighlightableDiff(prevDiff) && prevDiff !== diff;
 
       if (!shouldHold) {
         rendered.set({ diff, scrollKey, highlighted: null });
@@ -366,14 +370,24 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
     { immediate: true }
   );
 
+  let diffRevCounter = 0;
+  let lastRevDiff: DiffResult | null = displayDiff.peek();
+  const diffRevision = computed(() => {
+    const d = displayDiff.get();
+    if (d !== lastRevDiff) {
+      lastRevDiff = d;
+      diffRevCounter += 1;
+    }
+    return diffRevCounter;
+  });
+
   const splitHunks = computed(() => {
     const mode = props.viewMode.get();
     const d = displayDiff.get();
-    const hl = displayHighlighted.get();
     if (mode !== "split" || !d?.hunks) return [];
-    return d.hunks.map((hunk, idx) => ({
+    return d.hunks.map((hunk) => ({
       hunk,
-      rows: buildSplitRows(hunk, hl?.[idx]),
+      rows: buildSplitRows(hunk),
     }));
   });
 
@@ -415,15 +429,15 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
   const diffVirtualizer = createVirtualizer<HTMLDivElement, HTMLTableRowElement>(
     () => {
       const rows = activeRows.get();
-      const scrollKey = displayScrollKey.get();
+      const rev = diffRevision.get();
       const mode = props.viewMode.get();
       return {
         count: rows.length,
         getScrollElement: () => diffScrollEl.get(),
-        getItemKey: (index) => `${scrollKey}|${mode}|${index}`,
+        getItemKey: (index) => `${rev}|${mode}|${index}`,
         estimateSize: (index) =>
           rows[index]?.kind === "hunk-header" ? 28 : 22,
-        overscan: 25,
+        overscan: 15,
       };
     },
     ctx
@@ -709,6 +723,28 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
 
   const imageDiffSignal = computed(() => displayDiff.get()!.imageDiff!);
   const imagePathSignal = computed(() => displayDiff.get()?.path ?? "");
+
+  type DiffBodyKind =
+    | "error"
+    | "loading"
+    | "empty"
+    | "image"
+    | "binary"
+    | "too-large"
+    | "no-hunks"
+    | "unified"
+    | "split";
+
+  const diffBodyKind = computed<DiffBodyKind>(() => {
+    if (props.error.get()) return "error";
+    const d = displayDiff.get();
+    if (!d) return props.loading.get() ? "loading" : "empty";
+    if (showingImagePreview.get() && d.imageDiff) return "image";
+    if (d.isBinary) return "binary";
+    if (d.isTooLarge) return "too-large";
+    if (!d.hunks || d.hunks.length === 0) return "no-hunks";
+    return props.viewMode.get() === "unified" ? "unified" : "split";
+  });
 
   return (
     <div className="diff-pane">
@@ -1025,21 +1061,19 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
         }}
 
         {() => {
-          const err = props.error.get();
-          if (err) {
+          const kind = diffBodyKind.get();
+          if (kind === "error") {
             diffScrollEl.set(null);
             return (
               <div className="center-state">
                 <FileWarning size={28} color="var(--danger-fg)" />
                 <h3 className="center-state-title">Failed to load diff</h3>
-                <p className="center-state-desc">{err}</p>
+                <p className="center-state-desc">{props.error}</p>
               </div>
             );
           }
 
-          const d = displayDiff.get();
-          const isLoading = props.loading.get();
-          if (isLoading && !d) {
+          if (kind === "loading") {
             diffScrollEl.set(null);
             return (
               <div className="center-state">
@@ -1048,18 +1082,18 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
             );
           }
 
-          if (!d) {
+          if (kind === "empty") {
             diffScrollEl.set(null);
             return (
               <div className="center-state">
                 <FileCode2 size={28} color="var(--text-muted)" />
-                <h3 className="center-state-title">{getEmptyTitle()}</h3>
-                <p className="center-state-desc">{getEmptyDesc()}</p>
+                <h3 className="center-state-title">{getEmptyTitle}</h3>
+                <p className="center-state-desc">{getEmptyDesc}</p>
               </div>
             );
           }
 
-          if (showingImagePreview.get() && d.imageDiff) {
+          if (kind === "image") {
             diffScrollEl.set(null);
             return (
               <ImageDiffView
@@ -1071,27 +1105,33 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
             );
           }
 
-          if (d.isBinary) {
+          if (kind === "binary") {
             diffScrollEl.set(null);
             return (
               <div className="center-state">
                 <FileCode2 size={28} color="var(--text-muted)" />
                 <h3 className="center-state-title">Binary file</h3>
                 <p className="center-state-desc">
-                  {d.message || "Binary file cannot be displayed as text."}
+                  {() =>
+                    displayDiff.get()?.message ||
+                    "Binary file cannot be displayed as text."
+                  }
                 </p>
               </div>
             );
           }
 
-          if (d.isTooLarge) {
+          if (kind === "too-large") {
             diffScrollEl.set(null);
             return (
               <div className="center-state">
                 <FileWarning size={28} color="var(--warning-fg)" />
                 <h3 className="center-state-title">Large diff hidden</h3>
                 <p className="center-state-desc">
-                  {d.message || "This diff is too large to render automatically."}
+                  {() =>
+                    displayDiff.get()?.message ||
+                    "This diff is too large to render automatically."
+                  }
                 </p>
                 <button
                   type="button"
@@ -1104,21 +1144,23 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
             );
           }
 
-          if (!d.hunks || d.hunks.length === 0) {
+          if (kind === "no-hunks") {
             diffScrollEl.set(null);
             return (
               <div className="center-state">
                 <FileCode2 size={28} color="var(--text-muted)" />
                 <h3 className="center-state-title">No textual diff</h3>
                 <p className="center-state-desc">
-                  {d.message || "This file has no textual changes to display."}
+                  {() =>
+                    displayDiff.get()?.message ||
+                    "This file has no textual changes to display."
+                  }
                 </p>
               </div>
             );
           }
 
-          const mode = props.viewMode.get();
-          if (mode === "unified") {
+          if (kind === "unified") {
             return (
               <div
                 className="diff-scroll"
@@ -1145,9 +1187,9 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
                     }}
                     <For
                       each={diffVirtualizer.virtualItems}
-                      key={(v) => `${displayScrollKey.peek()}|u|${v.index}`}
+                      key={(v) => `${diffRevision.peek()}|u|${v.index}`}
                     >
-                      {(vItem) => {
+                      {(vItem, itemCtx) => {
                         const idx = vItem.peek().index;
                         const row = unifiedRows.peek()[idx];
                         if (!row) return null;
@@ -1158,7 +1200,9 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
                           return (
                             <tr
                               data-index={idx}
-                              ref={(el) => diffVirtualizer.measureElement(el)}
+                              ref={(el) =>
+                                diffVirtualizer.bindMeasureElement(el, itemCtx)
+                              }
                               className="diff-hunk-row"
                             >
                               <td className="gutter-hunk" colspan={2}>
@@ -1187,10 +1231,28 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
                               ? "-"
                               : " ";
 
+                        const rowHlSpans = computed(
+                          () =>
+                            displayHighlighted.get()?.[row.hunkIndex]?.lines[
+                              row.lineIndex
+                            ] ?? null
+                        );
+                        const rowMatches = computed(
+                          () =>
+                            searchResult.get().unified?.[row.hunkIndex]?.[
+                              row.lineIndex
+                            ]
+                        );
+                        const rowActiveMatch = computed(() =>
+                          rowMatches.get()?.length ? currentMatchIndex.get() : -1
+                        );
+
                         return (
                           <tr
                             data-index={idx}
-                            ref={(el) => diffVirtualizer.measureElement(el)}
+                            ref={(el) =>
+                              diffVirtualizer.bindMeasureElement(el, itemCtx)
+                            }
                             className={rowClass}
                           >
                             <td className="diff-gutter">
@@ -1202,22 +1264,15 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
                             <td className="diff-marker">{marker}</td>
                             <td className="diff-code">
                               {() => {
-                                const hl = displayHighlighted.get();
-                                const spans: RenderedSpan[] =
-                                  hl?.[row.hunkIndex]?.lines[row.lineIndex] ??
-                                  (line.segments && line.segments.length > 0
-                                    ? line.segments.map((s) => ({
-                                        text: s.text,
-                                        changed: s.changed,
-                                      }))
-                                    : [{ text: line.content, changed: false }]);
-                                const sr = searchResult.get();
-                                const activeIdx = currentMatchIndex.get();
+                                const spans = resolveLineSpans(
+                                  rowHlSpans.get(),
+                                  line
+                                );
                                 return renderSpans(
                                   spans,
                                   line.type,
-                                  sr.unified?.[row.hunkIndex]?.[row.lineIndex],
-                                  activeIdx
+                                  rowMatches.get(),
+                                  rowActiveMatch.get()
                                 );
                               }}
                             </td>
@@ -1268,9 +1323,9 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
                   }}
                   <For
                     each={diffVirtualizer.virtualItems}
-                    key={(v) => `${displayScrollKey.peek()}|s|${v.index}`}
+                    key={(v) => `${diffRevision.peek()}|s|${v.index}`}
                   >
-                    {(vItem) => {
+                    {(vItem, itemCtx) => {
                       const idx = vItem.peek().index;
                       const row = splitRows.peek()[idx];
                       if (!row) return null;
@@ -1280,7 +1335,9 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
                         return (
                           <tr
                             data-index={idx}
-                            ref={(el) => diffVirtualizer.measureElement(el)}
+                            ref={(el) =>
+                              diffVirtualizer.bindMeasureElement(el, itemCtx)
+                            }
                             className="diff-hunk-row"
                           >
                             <td className="gutter-hunk">⋯</td>
@@ -1295,90 +1352,129 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
                       const initSplitRow =
                         splitHunks.peek()[row.hunkIndex]?.rows[row.rowIndex];
                       if (!initSplitRow) return null;
-                      const leftInit = initSplitRow.left;
-                      const rightInit = initSplitRow.right;
-                      const leftClass = !leftInit
+                      const leftSide = initSplitRow.left;
+                      const rightSide = initSplitRow.right;
+                      const leftClass = !leftSide
                         ? "diff-line-empty"
-                        : leftInit.line.type === "del"
+                        : leftSide.line.type === "del"
                           ? "diff-line-del"
                           : "";
-                      const rightClass = !rightInit
+                      const rightClass = !rightSide
                         ? "diff-line-empty"
-                        : rightInit.line.type === "add"
+                        : rightSide.line.type === "add"
                           ? "diff-line-add"
                           : "";
+
+                      const leftHlSpans = leftSide
+                        ? computed(
+                            () =>
+                              displayHighlighted.get()?.[row.hunkIndex]?.lines[
+                                leftSide.lineIndex
+                              ] ?? null
+                          )
+                        : null;
+                      const rightHlSpans = rightSide
+                        ? computed(
+                            () =>
+                              displayHighlighted.get()?.[row.hunkIndex]?.lines[
+                                rightSide.lineIndex
+                              ] ?? null
+                          )
+                        : null;
+                      const leftMatches = leftSide
+                        ? computed(
+                            () =>
+                              searchResult.get().split?.[row.hunkIndex]?.[
+                                row.rowIndex
+                              ]?.left
+                          )
+                        : null;
+                      const rightMatches = rightSide
+                        ? computed(
+                            () =>
+                              searchResult.get().split?.[row.hunkIndex]?.[
+                                row.rowIndex
+                              ]?.right
+                          )
+                        : null;
+                      const leftActiveMatch = leftMatches
+                        ? computed(() =>
+                            leftMatches.get()?.length
+                              ? currentMatchIndex.get()
+                              : -1
+                          )
+                        : null;
+                      const rightActiveMatch = rightMatches
+                        ? computed(() =>
+                            rightMatches.get()?.length
+                              ? currentMatchIndex.get()
+                              : -1
+                          )
+                        : null;
 
                       return (
                         <tr
                           data-index={idx}
-                          ref={(el) => diffVirtualizer.measureElement(el)}
+                          ref={(el) =>
+                            diffVirtualizer.bindMeasureElement(el, itemCtx)
+                          }
                           className="diff-line-row"
                         >
                           <td className={`diff-gutter ${leftClass}`}>
-                            {leftInit && leftInit.line.oldLine > 0
-                              ? leftInit.line.oldLine
+                            {leftSide && leftSide.line.oldLine > 0
+                              ? leftSide.line.oldLine
                               : ""}
                           </td>
                           <td className={`diff-marker ${leftClass}`}>
-                            {leftInit
-                              ? leftInit.line.type === "del"
+                            {leftSide
+                              ? leftSide.line.type === "del"
                                 ? "-"
                                 : " "
                               : ""}
                           </td>
                           <td className={`diff-code ${leftClass}`}>
-                            {() => {
-                              const curRow =
-                                splitHunks.get()[row.hunkIndex]?.rows[
-                                  row.rowIndex
-                                ];
-                              const left = curRow?.left;
-                              if (!left) return "\u200b";
-                              const sr = searchResult.get();
-                              const rowMatches =
-                                sr.split?.[row.hunkIndex]?.[row.rowIndex];
-                              return renderSpans(
-                                left.spans,
-                                left.line.type,
-                                rowMatches?.left,
-                                currentMatchIndex.get()
-                              );
-                            }}
+                            {leftSide
+                              ? () =>
+                                  renderSpans(
+                                    resolveLineSpans(
+                                      leftHlSpans!.get(),
+                                      leftSide.line
+                                    ),
+                                    leftSide.line.type,
+                                    leftMatches!.get(),
+                                    leftActiveMatch!.get()
+                                  )
+                              : "\u200b"}
                           </td>
 
                           <td
                             className={`diff-gutter diff-split-divider ${rightClass}`}
                           >
-                            {rightInit && rightInit.line.newLine > 0
-                              ? rightInit.line.newLine
+                            {rightSide && rightSide.line.newLine > 0
+                              ? rightSide.line.newLine
                               : ""}
                           </td>
                           <td className={`diff-marker ${rightClass}`}>
-                            {rightInit
-                              ? rightInit.line.type === "add"
+                            {rightSide
+                              ? rightSide.line.type === "add"
                                 ? "+"
                                 : " "
                               : ""}
                           </td>
                           <td className={`diff-code ${rightClass}`}>
-                            {() => {
-                              const curRow =
-                                splitHunks.get()[row.hunkIndex]?.rows[
-                                  row.rowIndex
-                                ];
-                              const right = curRow?.right;
-                              if (!right) return "\u200b";
-                              const sr = searchResult.get();
-                              const rowMatches =
-                                sr.split?.[row.hunkIndex]?.[row.rowIndex];
-                              return renderSpans(
-                                right.spans,
-                                right.line.type,
-                                rowMatches?.right,
-                                currentMatchIndex.get(),
-                                curRow.kind !== "context"
-                              );
-                            }}
+                            {rightSide
+                              ? () =>
+                                  renderSpans(
+                                    resolveLineSpans(
+                                      rightHlSpans!.get(),
+                                      rightSide.line
+                                    ),
+                                    rightSide.line.type,
+                                    rightMatches!.get(),
+                                    rightActiveMatch!.get(),
+                                    initSplitRow.kind !== "context"
+                                  )
+                              : "\u200b"}
                           </td>
                         </tr>
                       );

@@ -1,11 +1,14 @@
 package git
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func runTestGit(t *testing.T, dir string, args ...string) string {
@@ -419,5 +422,50 @@ func TestGetRepoSnapshotMatchesChangesAndDetached(t *testing.T) {
 	}
 	if !detSnap.Info.IsDetached || !detSnap.Info.HasCommits || detSnap.Info.Branch != "HEAD detached at "+headOID {
 		t.Fatalf("unexpected detached snapshot info: %+v (want short=%s)", detSnap.Info, headOID)
+	}
+}
+
+func TestGetWorkingFileDiffStaleUntrackedAfterExternalCommit(t *testing.T) {
+	repo := t.TempDir()
+	runTestGit(t, repo, "init", "-b", "main")
+	writeTestFile(t, repo, "init.txt", "init\n")
+	runTestGit(t, repo, "add", "init.txt")
+	runTestGit(t, repo, "commit", "-m", "feat: initial")
+
+	// Agent creates a new file (previously untracked "?"), then commits it externally.
+	writeTestFile(t, repo, "agent.txt", "generated line 1\ngenerated line 2\n")
+	runTestGit(t, repo, "add", "agent.txt")
+	runTestGit(t, repo, "commit", "-m", "feat: agent commit")
+
+	// Calling GetWorkingFileDiff with stale status "?" must detect it is now tracked
+	// and return an empty diff against HEAD instead of treating it as untracked.
+	diff, err := GetWorkingFileDiff(repo, "agent.txt", "", "?", false, false)
+	if err != nil {
+		t.Fatalf("GetWorkingFileDiff stale untracked failed: %v", err)
+	}
+	if len(diff.Hunks) != 0 || diff.Additions != 0 || diff.Deletions != 0 {
+		t.Fatalf("expected empty diff for externally committed file, got %+v", diff)
+	}
+}
+
+func TestGetWorkingFileDiffContextCanceled(t *testing.T) {
+	repo := t.TempDir()
+	runTestGit(t, repo, "init", "-b", "main")
+	writeTestFile(t, repo, "a.txt", "hello\n")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := GetWorkingFileDiffContext(ctx, repo, "a.txt", "", "?", false, false)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+}
+
+func TestRunGitWithTimeoutEnforcesDeadlineOnBackgroundContext(t *testing.T) {
+	repo := t.TempDir()
+	_, err := runGitWithTimeout(context.Background(), repo, time.Nanosecond, nil, "status")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded with background ctx and 1ns timeout, got %v", err)
 	}
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -15,7 +16,9 @@ const slowServiceCallThreshold = time.Second
 func logServiceCall(op, repoPath string, start time.Time, err error, extra ...any) {
 	elapsed := time.Since(start)
 	level := slog.LevelInfo
-	if err != nil {
+	if errors.Is(err, context.Canceled) {
+		level = slog.LevelDebug
+	} else if err != nil {
 		level = slog.LevelError
 	} else if elapsed >= slowServiceCallThreshold {
 		level = slog.LevelWarn
@@ -61,6 +64,7 @@ type StartupSnapshot struct {
 // GitService exposes repository management and Git operations to the frontend.
 type GitService struct {
 	store              *store.Store
+	coord              *git.RepoCoordinator
 	appStart           time.Time
 	onActiveRepoChange func(activeRepo string)
 	prewarmMu          sync.Mutex
@@ -71,7 +75,10 @@ type GitService struct {
 
 // NewGitService creates a GitService backed by the given repository store.
 func NewGitService(s *store.Store) *GitService {
-	return &GitService{store: s}
+	return &GitService{
+		store: s,
+		coord: git.NewRepoCoordinator(),
+	}
 }
 
 func (s *GitService) setAppStart(t time.Time) {
@@ -200,8 +207,14 @@ func (s *GitService) GetStartupSnapshot() (StartupSnapshot, error) {
 }
 
 func (s *GitService) GetRepoSnapshot(path string) (git.RepoSnapshot, error) {
+	return s.GetRepoSnapshotContext(context.Background(), path)
+}
+
+func (s *GitService) GetRepoSnapshotContext(ctx context.Context, path string) (git.RepoSnapshot, error) {
 	return observeCall("GetRepoSnapshot", path, func() (git.RepoSnapshot, error) {
-		return git.GetRepoSnapshot(path)
+		return s.coord.Snapshot(ctx, path, func(flightCtx context.Context) (git.RepoSnapshot, error) {
+			return git.GetRepoSnapshotContext(flightCtx, path)
+		})
 	})
 }
 
@@ -283,13 +296,21 @@ func (s *GitService) ListBranches(path string) (git.BranchList, error) {
 
 func (s *GitService) SwitchBranch(path, branch string) (git.RepoInfo, error) {
 	return observeCall("SwitchBranch", path, func() (git.RepoInfo, error) {
-		return git.SwitchBranch(path, branch)
+		var info git.RepoInfo
+		err := s.coord.Write(context.Background(), path, func() error {
+			var e error
+			info, e = git.SwitchBranch(path, branch)
+			return e
+		})
+		return info, err
 	})
 }
 
 func (s *GitService) DeleteBranch(path, branch string, force bool) error {
 	return observeErr("DeleteBranch", path, func() error {
-		return git.DeleteBranch(path, branch, force)
+		return s.coord.Write(context.Background(), path, func() error {
+			return git.DeleteBranch(path, branch, force)
+		})
 	})
 }
 
@@ -301,25 +322,49 @@ func (s *GitService) GetIncomingCommits(path string) ([]git.CommitSummary, error
 
 func (s *GitService) FetchRemote(path string) (git.RepoInfo, error) {
 	return observeCall("FetchRemote", path, func() (git.RepoInfo, error) {
-		return git.FetchRemote(path)
+		var info git.RepoInfo
+		err := s.coord.Write(context.Background(), path, func() error {
+			var e error
+			info, e = git.FetchRemote(path)
+			return e
+		})
+		return info, err
 	})
 }
 
 func (s *GitService) PullBranch(path string) (git.RepoInfo, error) {
 	return observeCall("PullBranch", path, func() (git.RepoInfo, error) {
-		return git.PullBranch(path)
+		var info git.RepoInfo
+		err := s.coord.Write(context.Background(), path, func() error {
+			var e error
+			info, e = git.PullBranch(path)
+			return e
+		})
+		return info, err
 	})
 }
 
 func (s *GitService) PushBranch(path string) (git.RepoInfo, error) {
 	return observeCall("PushBranch", path, func() (git.RepoInfo, error) {
-		return git.PushBranch(path)
+		var info git.RepoInfo
+		err := s.coord.Write(context.Background(), path, func() error {
+			var e error
+			info, e = git.PushBranch(path)
+			return e
+		})
+		return info, err
 	})
 }
 
 func (s *GitService) CommitChanges(path, summary, description string, paths []string) (git.RepoInfo, error) {
 	return observeCall("CommitChanges", path, func() (git.RepoInfo, error) {
-		return git.CommitChanges(path, summary, description, paths)
+		var info git.RepoInfo
+		err := s.coord.Write(context.Background(), path, func() error {
+			var e error
+			info, e = git.CommitChanges(path, summary, description, paths)
+			return e
+		})
+		return info, err
 	})
 }
 
@@ -330,8 +375,18 @@ func (s *GitService) GetWorkingChanges(path string) ([]git.ChangedFile, error) {
 }
 
 func (s *GitService) GetWorkingFileDiff(path, filePath, oldPath, status string, ignoreWhitespace, forceLoad bool) (git.DiffResult, error) {
+	return s.GetWorkingFileDiffContext(context.Background(), path, filePath, oldPath, status, ignoreWhitespace, forceLoad)
+}
+
+func (s *GitService) GetWorkingFileDiffContext(ctx context.Context, path, filePath, oldPath, status string, ignoreWhitespace, forceLoad bool) (git.DiffResult, error) {
 	return observeCall("GetWorkingFileDiff", path, func() (git.DiffResult, error) {
-		return git.GetWorkingFileDiff(path, filePath, oldPath, status, ignoreWhitespace, forceLoad)
+		var res git.DiffResult
+		err := s.coord.Read(ctx, path, func(readCtx context.Context) error {
+			var e error
+			res, e = git.GetWorkingFileDiffContext(readCtx, path, filePath, oldPath, status, ignoreWhitespace, forceLoad)
+			return e
+		})
+		return res, err
 	})
 }
 
@@ -348,8 +403,18 @@ func (s *GitService) GetCommitDetail(path, hash string) (git.CommitDetail, error
 }
 
 func (s *GitService) GetCommitFileDiff(path, hash, filePath, oldPath string, ignoreWhitespace, forceLoad bool) (git.DiffResult, error) {
+	return s.GetCommitFileDiffContext(context.Background(), path, hash, filePath, oldPath, ignoreWhitespace, forceLoad)
+}
+
+func (s *GitService) GetCommitFileDiffContext(ctx context.Context, path, hash, filePath, oldPath string, ignoreWhitespace, forceLoad bool) (git.DiffResult, error) {
 	return observeCall("GetCommitFileDiff", path, func() (git.DiffResult, error) {
-		return git.GetCommitFileDiff(path, hash, filePath, oldPath, ignoreWhitespace, forceLoad)
+		var res git.DiffResult
+		err := s.coord.Read(ctx, path, func(readCtx context.Context) error {
+			var e error
+			res, e = git.GetCommitFileDiffContext(readCtx, path, hash, filePath, oldPath, ignoreWhitespace, forceLoad)
+			return e
+		})
+		return res, err
 	})
 }
 

@@ -8,27 +8,43 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"gitnap/internal/store"
+	"gitnap/internal/watcher"
 )
 
 type apiServer struct {
-	svc   *GitService
-	store *store.Store
-	token string
+	svc        *GitService
+	store      *store.Store
+	token      string
+	watcherMgr *watcher.Manager
+	shutdownCh <-chan struct{}
 }
 
 func newAPIServer(svc *GitService, repoStore *store.Store, token string) *apiServer {
 	return &apiServer{
-		svc:   svc,
-		store: repoStore,
-		token: strings.TrimSpace(token),
+		svc:        svc,
+		store:      repoStore,
+		token:      strings.TrimSpace(token),
+		watcherMgr: watcher.NewManager(watcher.Config{}),
+	}
+}
+
+func (a *apiServer) setShutdownSignal(ch <-chan struct{}) {
+	a.shutdownCh = ch
+}
+
+func (a *apiServer) Close() {
+	if a.watcherMgr != nil {
+		a.watcherMgr.Close()
 	}
 }
 
 func (a *apiServer) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", a.handleHealthz)
+	mux.HandleFunc("/api/events", a.handleEvents)
 	mux.HandleFunc("/api/shell/state", a.handleShellState)
 	mux.HandleFunc("/api/shell/window-size", a.handleShellWindowSize)
 	mux.HandleFunc("/api/shell/open-external", a.handleShellOpenExternal)
@@ -81,6 +97,70 @@ func (a *apiServer) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (a *apiServer) handleEvents(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	repoPath := strings.TrimSpace(r.URL.Query().Get("repo"))
+	if repoPath == "" {
+		writeJSONError(w, http.StatusBadRequest, "repo query parameter is required")
+		return
+	}
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeJSONError(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+
+	events, unsubscribe, err := a.watcherMgr.Subscribe(repoPath)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	defer unsubscribe()
+
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.WriteHeader(http.StatusOK)
+
+	// Send an initial ready comment so the client knows the stream is established.
+	_, _ = io.WriteString(w, ": connected\n\n")
+	flusher.Flush()
+
+	heartbeat := time.NewTicker(25 * time.Second)
+	defer heartbeat.Stop()
+
+	ctx := r.Context()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-a.shutdownCh:
+			return
+		case <-heartbeat.C:
+			if _, err := io.WriteString(w, ": keepalive\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		case ev, open := <-events:
+			if !open {
+				return
+			}
+			data, err := json.Marshal(ev)
+			if err != nil {
+				continue
+			}
+			if _, err := fmt.Fprintf(w, "event: repo_changed\ndata: %s\n\n", data); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
 }
 
 type shellStateResponse struct {
@@ -189,7 +269,7 @@ func (a *apiServer) handleRPC(w http.ResponseWriter, r *http.Request) {
 			Path string `json:"path"`
 		}
 		if err = decodeJSONBody(r, &req); err == nil {
-			res, err = a.svc.GetRepoSnapshot(req.Path)
+			res, err = a.svc.GetRepoSnapshotContext(r.Context(), req.Path)
 		}
 	case "ListRepos":
 		res, err = a.svc.ListRepos()
@@ -308,7 +388,7 @@ func (a *apiServer) handleRPC(w http.ResponseWriter, r *http.Request) {
 			ForceLoad        bool   `json:"forceLoad"`
 		}
 		if err = decodeJSONBody(r, &req); err == nil {
-			res, err = a.svc.GetWorkingFileDiff(req.Path, req.FilePath, req.OldPath, req.Status, req.IgnoreWhitespace, req.ForceLoad)
+			res, err = a.svc.GetWorkingFileDiffContext(r.Context(), req.Path, req.FilePath, req.OldPath, req.Status, req.IgnoreWhitespace, req.ForceLoad)
 		}
 	case "GetCommits":
 		var req struct {
@@ -338,7 +418,7 @@ func (a *apiServer) handleRPC(w http.ResponseWriter, r *http.Request) {
 			ForceLoad        bool   `json:"forceLoad"`
 		}
 		if err = decodeJSONBody(r, &req); err == nil {
-			res, err = a.svc.GetCommitFileDiff(req.Path, req.Hash, req.FilePath, req.OldPath, req.IgnoreWhitespace, req.ForceLoad)
+			res, err = a.svc.GetCommitFileDiffContext(r.Context(), req.Path, req.Hash, req.FilePath, req.OldPath, req.IgnoreWhitespace, req.ForceLoad)
 		}
 	case "GetContributionActivity":
 		var req struct {

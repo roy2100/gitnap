@@ -25,6 +25,10 @@ export interface ReactiveVirtualizer<
   readonly virtualItems: ReadonlySignal<VirtualItem[]>;
   readonly totalSize: ReadonlySignal<number>;
   readonly measureElement: (node: TItemElement | null | undefined) => void;
+  readonly bindMeasureElement: (
+    node: TItemElement | null | undefined,
+    itemCtx: Context,
+  ) => void;
   scrollToIndex: Virtualizer<TScrollElement, TItemElement>["scrollToIndex"];
   resetScroll: () => void;
   measure: () => void;
@@ -58,18 +62,51 @@ export function createVirtualizer<
 
   let currentScrollEl: TScrollElement | null = null;
   let unmountScroll: (() => void) | null = null;
+  let mountEpoch = 0;
+  let disposed = false;
+  let cleanupScheduled = false;
+
+  const scheduleMeasureCleanup = () => {
+    if (cleanupScheduled || disposed) return;
+    cleanupScheduled = true;
+    queueMicrotask(() => {
+      cleanupScheduled = false;
+      if (disposed) return;
+      instance.measureElement(null);
+    });
+  };
+
+  const attachScrollElement = () => {
+    if (unmountScroll) {
+      unmountScroll();
+      unmountScroll = null;
+    }
+    unmountScroll = instance._didMount();
+    instance._willUpdate();
+    bump();
+  };
 
   const syncMount = (el: TScrollElement | null) => {
     if (el === currentScrollEl) return;
+    const epoch = ++mountEpoch;
     if (unmountScroll) {
       unmountScroll();
       unmountScroll = null;
     }
     currentScrollEl = el;
     if (el) {
-      unmountScroll = instance._didMount();
-      instance._willUpdate();
-      bump();
+      attachScrollElement();
+      // Underreact fires element refs before inserting the node into the live DOM.
+      // Re-sync once connected so observeElementRect reads the real viewport rect
+      // instead of staying stuck at 0x0 on initial mount.
+      if (!el.isConnected) {
+        queueMicrotask(() => {
+          if (disposed || epoch !== mountEpoch || currentScrollEl !== el || !el.isConnected) {
+            return;
+          }
+          attachScrollElement();
+        });
+      }
     }
   };
 
@@ -94,11 +131,14 @@ export function createVirtualizer<
   });
 
   ctx.defer(() => {
+    disposed = true;
+    mountEpoch++;
     if (unmountScroll) {
       unmountScroll();
       unmountScroll = null;
     }
     currentScrollEl = null;
+    instance.measureElement(null);
   });
 
   const virtualItems = computed(() => {
@@ -116,6 +156,15 @@ export function createVirtualizer<
     virtualItems,
     totalSize,
     measureElement: (node) => instance.measureElement(node ?? null),
+    bindMeasureElement: (node, itemCtx) => {
+      if (!node) return;
+      itemCtx.onMount(() => {
+        if (!disposed) {
+          instance.measureElement(node);
+        }
+      });
+      itemCtx.defer(scheduleMeasureCleanup);
+    },
     scrollToIndex: (index, options) => instance.scrollToIndex(index, options),
     resetScroll: () => {
       instance.scrollOffset = 0;
