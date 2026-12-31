@@ -41,16 +41,40 @@ import { DiffView, type DiffViewMode } from "./components/DiffView";
 import { FolderGit2, Plus } from "./components/Icons";
 import { Sidebar, changeFileKey, type SidebarTab } from "./components/Sidebar";
 import { TopBar, type SyncAction } from "./components/TopBar";
-import { prewarmHighlighter } from "./lib/highlighter";
 import { LRUCache } from "./lib/lruCache";
 
 const COMMIT_PAGE_SIZE = 100;
 const DEFAULT_SIDEBAR_WIDTH = 280;
 const DEFAULT_FILES_PANE_WIDTH = 260;
 
-// Commit data is immutable by SHA, so back/forward switching never refetches.
-const commitDetailCache = new LRUCache<CommitDetail>(64);
-const commitFileDiffCache = new LRUCache<DiffResult>(128);
+// Keep frontend caches tiny and bounded so WKWebView does not retain large
+// diffs, Base64 image payloads, or transitively pinned highlight buffers.
+const FRONTEND_MAX_CACHED_DIFF_BYTES = 256 * 1024;
+const FRONTEND_MAX_CACHED_DIFF_LINES = 2500;
+const FRONTEND_MAX_CACHED_DIFF_SEGMENTS = 15000;
+
+const commitDetailCache = new LRUCache<CommitDetail>(16);
+const commitFileDiffCache = new LRUCache<DiffResult>(4);
+
+function isCacheableCommitDiff(res: DiffResult): boolean {
+  if (res.imageDiff) return false;
+  if (res.byteSize > FRONTEND_MAX_CACHED_DIFF_BYTES) return false;
+  if (res.lineCount > FRONTEND_MAX_CACHED_DIFF_LINES) return false;
+  const hunks = res.hunks;
+  if (!hunks || hunks.length === 0) return true;
+  let segments = 0;
+  for (const hunk of hunks) {
+    const lines = hunk.lines;
+    if (!lines) continue;
+    for (const line of lines) {
+      segments += line.segments ? line.segments.length : 1;
+      if (segments > FRONTEND_MAX_CACHED_DIFF_SEGMENTS) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
 
 function commitDetailKey(repoPath: string, hash: string): string {
   return `${repoPath}\0${hash}`;
@@ -332,7 +356,6 @@ export function App(_props: Record<string, never>, ctx: Context) {
       const info = snap.info;
       changesSnapshotVersion += 1;
       lastRefreshMs = Date.now();
-      prewarmHighlighter(nextChanges.map((c) => c.path));
 
       const currentKeys = new Set(nextChanges.map(changeFileKey));
       const curChange = selectedChange.peek();
@@ -496,7 +519,9 @@ export function App(_props: Record<string, never>, ctx: Context) {
         controller.signal
       );
       if (seq !== diffSeq || controller.signal.aborted) return;
-      commitFileDiffCache.set(cacheKey, res);
+      if (isCacheableCommitDiff(res)) {
+        commitFileDiffCache.set(cacheKey, res);
+      }
       diff.set(res);
     } catch (err) {
       if (seq !== diffSeq || controller.signal.aborted) return;
@@ -535,7 +560,6 @@ export function App(_props: Record<string, never>, ctx: Context) {
     if (cachedDetail) {
       if (seq !== detailSeq) return;
       const cachedFiles = cachedDetail.files ?? [];
-      prewarmHighlighter(cachedFiles.map((f) => f.path));
       const cachedMatch =
         (preferredFileKey &&
           cachedFiles.find((f) => commitFileKey(f) === preferredFileKey)) ||
@@ -560,7 +584,6 @@ export function App(_props: Record<string, never>, ctx: Context) {
       if (seq !== detailSeq) return;
       commitDetailCache.set(detailCacheKey, detail);
       const files = detail.files ?? [];
-      prewarmHighlighter(files.map((f) => f.path));
       const match =
         (preferredFileKey &&
           files.find((f) => commitFileKey(f) === preferredFileKey)) ||
@@ -707,7 +730,6 @@ export function App(_props: Record<string, never>, ctx: Context) {
       const info = snap.info;
       const safeChanges = snap.changes ?? [];
       changesSnapshotVersion += 1;
-      prewarmHighlighter(safeChanges.map((c) => c.path));
       lastRefreshMs = Date.now();
 
       const currentKeys = new Set(safeChanges.map(changeFileKey));
@@ -791,7 +813,6 @@ export function App(_props: Record<string, never>, ctx: Context) {
         lastLoadedCommitFilter = "";
         changesSnapshotVersion += 1;
         lastRefreshMs = Date.now();
-        prewarmHighlighter(safeChanges.map((c) => c.path));
 
         batch(() => {
           viewMode.set(savedViewMode);
@@ -822,7 +843,6 @@ export function App(_props: Record<string, never>, ctx: Context) {
           }
         );
       } else {
-        prewarmHighlighter([]);
         batch(() => {
           viewMode.set(savedViewMode);
           ignoreWhitespace.set(savedIgnoreWhitespace);
@@ -930,6 +950,8 @@ export function App(_props: Record<string, never>, ctx: Context) {
     }
     const repoPath = activeRepoPath.peek();
     if (!repoPath) return;
+    // Invalidate cached commit details so external tag/ref updates show up on refresh.
+    commitDetailCache.invalidatePrefix(`${repoPath}\0`);
     const result = await loadRepositoryData(
       repoPath,
       debouncedCommitFilter.peek(),
@@ -976,7 +998,6 @@ export function App(_props: Record<string, never>, ctx: Context) {
       const safeChanges = snap.changes ?? [];
       changesSnapshotVersion += 1;
       lastRefreshMs = Date.now();
-      prewarmHighlighter(safeChanges.map((c) => c.path));
 
       const currentKeys = new Set(safeChanges.map(changeFileKey));
       const curChange = selectedChange.peek();
@@ -1316,6 +1337,7 @@ export function App(_props: Record<string, never>, ctx: Context) {
     });
     try {
       const info = await fn(repoPath);
+      commitDetailCache.invalidatePrefix(`${repoPath}\0`);
       repoInfo.set(info);
       await loadRepositoryData(repoPath, debouncedCommitFilter.peek(), true);
     } catch (err) {

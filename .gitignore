@@ -7,3 +7,4 @@ frontend/node_modules
 
 macos/.build/
 macos/.swiftpm/
+native/highlighter/target/

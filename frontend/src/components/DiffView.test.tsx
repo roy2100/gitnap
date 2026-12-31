@@ -3,11 +3,6 @@ import { mount, signal } from "underreact";
 import type { DiffResult } from "../../bindings/gitnap/internal/git/models";
 import { DiffView, type DiffViewMode } from "./DiffView";
 
-vi.mock("../lib/highlighter", () => ({
-  getCachedHighlight: () => null,
-  subscribeHighlightDiffHunks: () => () => {},
-}));
-
 function setInputValue(input: HTMLInputElement, value: string) {
   input.value = value;
   input.dispatchEvent(new Event("input", { bubbles: true }));

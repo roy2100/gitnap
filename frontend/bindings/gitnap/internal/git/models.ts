@@ -235,11 +235,13 @@ export interface DiffResult {
 }
 
 /**
- * DiffSegment is an inline slice of a diff line, marked whether it changed relative to its paired line.
+ * DiffSegment is an inline slice of a diff line, carrying inline word-diff
+ * change status and an optional syntax-highlight CSS token class code.
  */
 export interface DiffSegment {
     "text": string;
-    "changed": boolean;
+    "changed"?: boolean;
+    "t"?: string;
 }
 
 /**

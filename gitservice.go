@@ -65,6 +65,7 @@ type StartupSnapshot struct {
 type GitService struct {
 	store              *store.Store
 	coord              *git.RepoCoordinator
+	diffCache          *git.DiffCache
 	appStart           time.Time
 	onActiveRepoChange func(activeRepo string)
 	prewarmMu          sync.Mutex
@@ -76,8 +77,9 @@ type GitService struct {
 // NewGitService creates a GitService backed by the given repository store.
 func NewGitService(s *store.Store) *GitService {
 	return &GitService{
-		store: s,
-		coord: git.NewRepoCoordinator(),
+		store:     s,
+		coord:     git.NewRepoCoordinator(),
+		diffCache: git.NewDiffCache(git.DefaultDiffCacheMaxBytes, git.DefaultDiffCacheMaxEntryBytes),
 	}
 }
 
@@ -259,6 +261,7 @@ func (s *GitService) RemoveRepo(path string) (store.Config, error) {
 		if err != nil {
 			return store.Config{}, err
 		}
+		s.diffCache.InvalidateRepo(path)
 		s.notifyActiveRepoChange(cfg.ActiveRepo)
 		return cfg, nil
 	})
@@ -528,12 +531,26 @@ func (s *GitService) GetCommitFileDiff(path, hash, filePath, oldPath string, ign
 
 func (s *GitService) GetCommitFileDiffContext(ctx context.Context, path, hash, filePath, oldPath string, ignoreWhitespace, forceLoad bool) (git.DiffResult, error) {
 	return observeCall("GetCommitFileDiff", path, func() (git.DiffResult, error) {
+		cacheable := git.IsCanonicalCommitSHA(hash)
+		var cacheKey string
+		var gen uint64
+		if cacheable {
+			cacheKey = git.CommitDiffCacheKey(path, hash, filePath, oldPath, ignoreWhitespace, forceLoad)
+			if cached, ok := s.diffCache.Get(cacheKey); ok {
+				return cached, nil
+			}
+			gen = s.diffCache.Generation(path)
+		}
+
 		var res git.DiffResult
 		err := s.coord.Read(ctx, path, func(readCtx context.Context) error {
 			var e error
 			res, e = git.GetCommitFileDiffContext(readCtx, path, hash, filePath, oldPath, ignoreWhitespace, forceLoad)
 			return e
 		})
+		if err == nil && cacheable {
+			s.diffCache.SetIfGeneration(path, gen, cacheKey, res)
+		}
 		return res, err
 	})
 }

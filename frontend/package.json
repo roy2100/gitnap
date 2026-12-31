@@ -13,8 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@tanstack/virtual-core": "^3.19.12",
-    "shiki": "^4.6.0"
+    "@tanstack/virtual-core": "^3.19.12"
   },
   "devDependencies": {
     "happy-dom": "^21.0.4",

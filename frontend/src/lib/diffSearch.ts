@@ -1,4 +1,8 @@
-import type { RenderedSpan } from "./highlighter";
+export interface RenderedSpan {
+  text: string;
+  changed: boolean;
+  token?: string;
+}
 
 export interface LineMatch {
   start: number;
@@ -43,8 +47,8 @@ export function findLineMatches(
 }
 
 /**
- * Splits highlighted/inline-diff spans along match boundaries so syntax colors
- * and inline changed-word markers remain intact while highlighting search hits.
+ * Splits highlighted/inline-diff spans along match boundaries so syntax token
+ * classes and inline changed-word markers remain intact while highlighting search hits.
  */
 export function splitSpansByMatches(
   spans: RenderedSpan[],
@@ -77,10 +81,8 @@ export function splitSpansByMatches(
 
       if (cursor < match.start) {
         out.push({
+          ...span,
           text: span.text.slice(cursor - offset, match.start - offset),
-          color: span.color,
-          fontStyle: span.fontStyle,
-          changed: span.changed,
         });
         cursor = match.start;
       }
@@ -90,10 +92,8 @@ export function splitSpansByMatches(
         const isMatchStart = startedMatchIdx !== match.index;
         startedMatchIdx = match.index;
         out.push({
+          ...span,
           text: span.text.slice(cursor - offset, sliceEnd - offset),
-          color: span.color,
-          fontStyle: span.fontStyle,
-          changed: span.changed,
           matchIndex: match.index,
           isMatchStart,
         });
@@ -107,10 +107,8 @@ export function splitSpansByMatches(
 
     if (cursor < spanEnd) {
       out.push({
+        ...span,
         text: span.text.slice(cursor - offset),
-        color: span.color,
-        fontStyle: span.fontStyle,
-        changed: span.changed,
       });
     }
 

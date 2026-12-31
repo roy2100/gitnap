@@ -8,8 +8,11 @@ VERSION="${GITNAP_VERSION:-0.4.0}"
 
 mkdir -p "$BIN_DIR"
 
+echo "==> Building Rust highlighter (libgitnap_hl.a)..."
+(cd "$ROOT_DIR/native/highlighter" && cargo build --release)
+
 echo "==> Building Go core (gitnap-core)..."
-(cd "$ROOT_DIR" && CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-w -s" -o "$BIN_DIR/gitnap-core" .)
+(cd "$ROOT_DIR" && CGO_ENABLED=1 go build -trimpath -buildvcs=false -ldflags="-w -s" -o "$BIN_DIR/gitnap-core" .)
 
 echo "==> Building frontend..."
 (cd "$ROOT_DIR/frontend" && pnpm run build)

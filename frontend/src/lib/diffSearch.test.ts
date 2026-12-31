@@ -3,8 +3,8 @@ import {
   buildSearchRegex,
   findLineMatches,
   splitSpansByMatches,
+  type RenderedSpan,
 } from "./diffSearch";
-import type { RenderedSpan } from "./highlighter";
 
 describe("buildSearchRegex", () => {
   it("returns null for empty query", () => {
@@ -46,89 +46,82 @@ describe("findLineMatches", () => {
 
 describe("splitSpansByMatches", () => {
   it("returns original spans when matches are undefined or empty", () => {
-    const spans: RenderedSpan[] = [{ text: "const x = 1;", color: "#111", changed: false }];
+    const spans: RenderedSpan[] = [{ text: "const x = 1;", token: "k", changed: false }];
     expect(splitSpansByMatches(spans)).toBe(spans);
     expect(splitSpansByMatches(spans, [])).toBe(spans);
   });
 
-  it("splits spans across match boundaries while preserving styles", () => {
+  it("splits spans across match boundaries while preserving token classes", () => {
     const spans: RenderedSpan[] = [
-      { text: "const ", color: "#00f", fontStyle: 1, changed: false },
-      { text: "valueName", color: "#222", changed: true },
-      { text: " = 1;", color: "#333", changed: false },
+      { text: "const ", token: "k", changed: false },
+      { text: "valueName", token: "p", changed: true },
+      { text: " = 1;", changed: false },
     ];
     const matches = [{ start: 6, end: 11, index: 0 }];
 
     expect(splitSpansByMatches(spans, matches)).toEqual([
-      { text: "const ", color: "#00f", fontStyle: 1, changed: false },
+      { text: "const ", token: "k", changed: false },
       {
         text: "value",
-        color: "#222",
-        fontStyle: undefined,
+        token: "p",
         changed: true,
         matchIndex: 0,
         isMatchStart: true,
       },
       {
         text: "Name",
-        color: "#222",
-        fontStyle: undefined,
+        token: "p",
         changed: true,
       },
-      { text: " = 1;", color: "#333", changed: false },
+      { text: " = 1;", changed: false },
     ]);
   });
 
   it("marks isMatchStart only on the first fragment when a match spans multiple spans", () => {
     const spans: RenderedSpan[] = [
-      { text: "foo", color: "#111", changed: false },
-      { text: "bar", color: "#222", changed: true },
-      { text: "baz", color: "#333", changed: false },
+      { text: "foo", token: "f", changed: false },
+      { text: "bar", token: "s", changed: true },
+      { text: "baz", token: "n", changed: false },
     ];
     const matches = [{ start: 1, end: 7, index: 3 }];
 
     expect(splitSpansByMatches(spans, matches)).toEqual([
       {
         text: "f",
-        color: "#111",
-        fontStyle: undefined,
+        token: "f",
         changed: false,
       },
       {
         text: "oo",
-        color: "#111",
-        fontStyle: undefined,
+        token: "f",
         changed: false,
         matchIndex: 3,
         isMatchStart: true,
       },
       {
         text: "bar",
-        color: "#222",
-        fontStyle: undefined,
+        token: "s",
         changed: true,
         matchIndex: 3,
         isMatchStart: false,
       },
       {
         text: "b",
-        color: "#333",
-        fontStyle: undefined,
+        token: "n",
         changed: false,
         matchIndex: 3,
         isMatchStart: false,
       },
       {
         text: "az",
-        color: "#333",
-        fontStyle: undefined,
+        token: "n",
         changed: false,
       },
     ]);
   });
 
   it("handles multiple matches inside a single span", () => {
-    const spans: RenderedSpan[] = [{ text: "aa bb aa", color: "#111", changed: false }];
+    const spans: RenderedSpan[] = [{ text: "aa bb aa", token: "s", changed: false }];
     const matches = [
       { start: 0, end: 2, index: 0 },
       { start: 6, end: 8, index: 1 },
@@ -137,22 +130,19 @@ describe("splitSpansByMatches", () => {
     expect(splitSpansByMatches(spans, matches)).toEqual([
       {
         text: "aa",
-        color: "#111",
-        fontStyle: undefined,
+        token: "s",
         changed: false,
         matchIndex: 0,
         isMatchStart: true,
       },
       {
         text: " bb ",
-        color: "#111",
-        fontStyle: undefined,
+        token: "s",
         changed: false,
       },
       {
         text: "aa",
-        color: "#111",
-        fontStyle: undefined,
+        token: "s",
         changed: false,
         matchIndex: 1,
         isMatchStart: true,

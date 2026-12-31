@@ -2042,6 +2042,19 @@ td.diff-marker.diff-line-empty {
   box-shadow: 0 0 0 1px rgba(2, 132, 199, 0.45);
 }
 
+/* Syntax highlight token classes (rendered from backend DiffSegment.t) */
+.tok-c { color: var(--tok-c); }
+.tok-k { color: var(--tok-k); }
+.tok-ty { color: var(--tok-ty); }
+.tok-f { color: var(--tok-f); }
+.tok-d { color: var(--tok-d); }
+.tok-s { color: var(--tok-s); }
+.tok-n { color: var(--tok-n); }
+.tok-tag { color: var(--tok-tag); }
+.tok-attr { color: var(--tok-attr); }
+.tok-p { color: var(--tok-p); }
+.tok-op { color: var(--tok-op); }
+
 /* Fallback / Empty states */
 .center-state {
   flex: 1;

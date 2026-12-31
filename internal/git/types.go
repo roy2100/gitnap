@@ -105,10 +105,12 @@ type CommitDetail struct {
 	Files     []CommitFile `json:"files"`
 }
 
-// DiffSegment is an inline slice of a diff line, marked whether it changed relative to its paired line.
+// DiffSegment is an inline slice of a diff line, carrying inline word-diff
+// change status and an optional syntax-highlight CSS token class code.
 type DiffSegment struct {
 	Text    string `json:"text"`
-	Changed bool   `json:"changed"`
+	Changed bool   `json:"changed,omitempty"`
+	Token   string `json:"t,omitempty"`
 }
 
 // DiffLine represents a single line in a diff hunk.

@@ -9,14 +9,9 @@ import {
   findLineMatches,
   splitSpansByMatches,
   type LineMatch,
+  type RenderedSpan,
   type SearchSpan,
 } from "../lib/diffSearch";
-import {
-  getCachedHighlight,
-  subscribeHighlightDiffHunks,
-  type HighlightedHunk,
-  type RenderedSpan,
-} from "../lib/highlighter";
 import { createVirtualizer } from "../lib/virtualizer";
 import {
   ChevronDown,
@@ -109,13 +104,13 @@ function buildSplitRows(hunk: DiffHunk): SplitRow[] {
   return rows;
 }
 
-function resolveLineSpans(
-  highlightedSpans: RenderedSpan[] | null,
-  line: DiffLine
-): RenderedSpan[] {
-  if (highlightedSpans) return highlightedSpans;
+function resolveLineSpans(line: DiffLine): RenderedSpan[] {
   if (line.segments && line.segments.length > 0) {
-    return line.segments.map((s) => ({ text: s.text, changed: s.changed }));
+    return line.segments.map((s) => ({
+      text: s.text,
+      changed: Boolean(s.changed),
+      token: s.t,
+    }));
   }
   return [{ text: line.content, changed: false }];
 }
@@ -131,18 +126,23 @@ function renderSpans(
     return "\u200b";
   }
 
+  // Plain-text fast path: avoid creating extra <span> nodes for unstyled lines.
+  if (
+    (!matches || matches.length === 0) &&
+    spans.length === 1 &&
+    !spans[0].changed &&
+    !spans[0].token
+  ) {
+    return spans[0].text;
+  }
+
   const finalSpans: SearchSpan[] = splitSpansByMatches(spans, matches);
 
   return finalSpans.map((span) => {
-    const style: Record<string, string> = {};
-    if (span.color) {
-      style.color = span.color;
-    }
-    if (span.fontStyle) {
-      if (span.fontStyle & 1) style.fontStyle = "italic";
-      if (span.fontStyle & 2) style.fontWeight = "600";
-    }
     const classes: string[] = [];
+    if (span.token) {
+      classes.push(`tok-${span.token}`);
+    }
     if (span.changed) {
       classes.push(
         lineType === "add" ? "inline-changed-add" : "inline-changed-del"
@@ -155,10 +155,13 @@ function renderSpans(
       }
     }
 
+    if (classes.length === 0) {
+      return span.text;
+    }
+
     return (
       <span
-        className={classes.length > 0 ? classes.join(" ") : undefined}
-        style={Object.keys(style).length > 0 ? style : undefined}
+        className={classes.join(" ")}
         data-diff-match={
           attachAnchor && span.isMatchStart && span.matchIndex !== undefined
             ? span.matchIndex
@@ -169,20 +172,6 @@ function renderSpans(
       </span>
     );
   });
-}
-
-const HIGHLIGHT_HOLD_MS = 32;
-
-interface RenderedDiff {
-  diff: DiffResult | null;
-  scrollKey: string;
-  highlighted: (HighlightedHunk | undefined)[] | null;
-}
-
-function isHighlightableDiff(d: DiffResult | null): d is DiffResult {
-  return Boolean(
-    d && !d.isBinary && !d.isTooLarge && d.hunks && d.hunks.length > 0
-  );
 }
 
 export function DiffView(props: DiffViewProps, ctx: Context) {
@@ -203,55 +192,8 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
     return `${d?.oldPath ?? ""}:${d?.path ?? ""}`;
   });
 
-  const initialDiff = props.diff.peek();
-  const rendered = signal<RenderedDiff>({
-    diff: initialDiff,
-    scrollKey: effectiveScrollKey.peek(),
-    highlighted: isHighlightableDiff(initialDiff)
-      ? getCachedHighlight(initialDiff.hunks)
-      : null,
-  });
-
-  const displayState = computed(() => {
-    const diff = props.diff.get();
-    const error = props.error.get();
-    const scrollKey = effectiveScrollKey.get();
-    const cur = rendered.get();
-    const propCachedHighlight = isHighlightableDiff(diff)
-      ? getCachedHighlight(diff.hunks)
-      : null;
-    const canSwapImmediately =
-      Boolean(error) ||
-      !isHighlightableDiff(diff) ||
-      propCachedHighlight !== null ||
-      !isHighlightableDiff(cur.diff);
-
-    if (cur.diff === diff) {
-      return {
-        diff: cur.diff,
-        scrollKey,
-        highlighted: cur.highlighted ?? propCachedHighlight,
-      };
-    }
-    if (canSwapImmediately) {
-      return {
-        diff,
-        scrollKey,
-        highlighted: propCachedHighlight,
-      };
-    }
-    // Brief hold window while the worker highlights the new file's first viewport,
-    // so both diff content and syntax colors swap atomically without a plain-text flash.
-    return {
-      diff: cur.diff,
-      scrollKey: cur.scrollKey,
-      highlighted: cur.highlighted,
-    };
-  });
-
-  const displayDiff = computed(() => displayState.get().diff);
-  const displayScrollKey = computed(() => displayState.get().scrollKey);
-  const displayHighlighted = computed(() => displayState.get().highlighted);
+  const displayDiff = props.diff;
+  const displayScrollKey = effectiveScrollKey;
 
   const hasImagePreview = computed(() =>
     Boolean(!props.error.get() && displayDiff.get()?.imageDiff)
@@ -308,66 +250,6 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
       });
     },
     { immediate: false }
-  );
-
-  // Subscribe to async Shiki syntax highlighting with 32ms hold window
-  ctx.watch(
-    () => ({
-      diff: props.diff.get(),
-      scrollKey: effectiveScrollKey.get(),
-      error: props.error.get(),
-    }),
-    ({ diff, scrollKey, error }, onCleanup) => {
-      if (error || !isHighlightableDiff(diff)) {
-        rendered.set({ diff, scrollKey, highlighted: null });
-        return;
-      }
-
-      const cached = getCachedHighlight(diff.hunks);
-      if (cached) {
-        rendered.set({ diff, scrollKey, highlighted: cached });
-        return;
-      }
-
-      const prevDiff = rendered.peek().diff;
-      const shouldHold = isHighlightableDiff(prevDiff) && prevDiff !== diff;
-
-      if (!shouldHold) {
-        rendered.set({ diff, scrollKey, highlighted: null });
-      }
-
-      let firstBatchArrived = false;
-      let holdTimer: ReturnType<typeof setTimeout> | null = null;
-      let disposed = false;
-
-      const cancel = subscribeHighlightDiffHunks(diff.hunks!, diff.path, (hl) => {
-        if (disposed) return;
-        firstBatchArrived = true;
-        if (holdTimer !== null) {
-          clearTimeout(holdTimer);
-          holdTimer = null;
-        }
-        rendered.set({ diff, scrollKey, highlighted: hl });
-      });
-
-      if (shouldHold && !firstBatchArrived) {
-        holdTimer = setTimeout(() => {
-          holdTimer = null;
-          if (!disposed && !firstBatchArrived) {
-            rendered.set({ diff, scrollKey, highlighted: null });
-          }
-        }, HIGHLIGHT_HOLD_MS);
-      }
-
-      onCleanup(() => {
-        disposed = true;
-        if (holdTimer !== null) {
-          clearTimeout(holdTimer);
-        }
-        cancel();
-      });
-    },
-    { immediate: true }
   );
 
   let diffRevCounter = 0;
@@ -1231,12 +1113,7 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
                               ? "-"
                               : " ";
 
-                        const rowHlSpans = computed(
-                          () =>
-                            displayHighlighted.get()?.[row.hunkIndex]?.lines[
-                              row.lineIndex
-                            ] ?? null
-                        );
+                        const rowSpans = resolveLineSpans(line);
                         const rowMatches = computed(
                           () =>
                             searchResult.get().unified?.[row.hunkIndex]?.[
@@ -1263,18 +1140,14 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
                             </td>
                             <td className="diff-marker">{marker}</td>
                             <td className="diff-code">
-                              {() => {
-                                const spans = resolveLineSpans(
-                                  rowHlSpans.get(),
-                                  line
-                                );
-                                return renderSpans(
-                                  spans,
+                              {() =>
+                                renderSpans(
+                                  rowSpans,
                                   line.type,
                                   rowMatches.get(),
                                   rowActiveMatch.get()
-                                );
-                              }}
+                                )
+                              }
                             </td>
                           </tr>
                         );
@@ -1365,21 +1238,11 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
                           ? "diff-line-add"
                           : "";
 
-                      const leftHlSpans = leftSide
-                        ? computed(
-                            () =>
-                              displayHighlighted.get()?.[row.hunkIndex]?.lines[
-                                leftSide.lineIndex
-                              ] ?? null
-                          )
+                      const leftSpans = leftSide
+                        ? resolveLineSpans(leftSide.line)
                         : null;
-                      const rightHlSpans = rightSide
-                        ? computed(
-                            () =>
-                              displayHighlighted.get()?.[row.hunkIndex]?.lines[
-                                rightSide.lineIndex
-                              ] ?? null
-                          )
+                      const rightSpans = rightSide
+                        ? resolveLineSpans(rightSide.line)
                         : null;
                       const leftMatches = leftSide
                         ? computed(
@@ -1436,10 +1299,7 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
                             {leftSide
                               ? () =>
                                   renderSpans(
-                                    resolveLineSpans(
-                                      leftHlSpans!.get(),
-                                      leftSide.line
-                                    ),
+                                    leftSpans!,
                                     leftSide.line.type,
                                     leftMatches!.get(),
                                     leftActiveMatch!.get()
@@ -1465,10 +1325,7 @@ export function DiffView(props: DiffViewProps, ctx: Context) {
                             {rightSide
                               ? () =>
                                   renderSpans(
-                                    resolveLineSpans(
-                                      rightHlSpans!.get(),
-                                      rightSide.line
-                                    ),
+                                    rightSpans!,
                                     rightSide.line.type,
                                     rightMatches!.get(),
                                     rightActiveMatch!.get(),

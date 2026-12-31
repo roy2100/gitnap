@@ -154,6 +154,7 @@ func GetWorkingFileDiffContext(ctx context.Context, path, filePath, oldPath, sta
 			if err != nil {
 				return DiffResult{}, err
 			}
+			highlightDiff(ctx, &res)
 			res.ImageDiff = buildWorkingImageDiff(path, filePath, oldPath, status, false, forceLoad)
 			return res, nil
 		}
@@ -181,6 +182,7 @@ func GetWorkingFileDiffWithHeadContext(ctx context.Context, path, filePath, oldP
 		if err != nil {
 			return DiffResult{}, err
 		}
+		highlightDiff(ctx, &res)
 		res.ImageDiff = buildWorkingImageDiff(path, filePath, oldPath, status, false, forceLoad)
 		return res, nil
 	}
@@ -220,6 +222,7 @@ func runWorkingDiffAgainstRev(ctx context.Context, path, filePath, oldPath, stat
 		return DiffResult{}, err
 	}
 	res := ParseUnifiedDiff(raw, filePath, oldPath, status, ignoreWhitespace, forceLoad)
+	highlightDiff(ctx, &res)
 	res.ImageDiff = buildWorkingImageDiff(path, filePath, oldPath, status, hasHead, forceLoad)
 	return res, nil
 }
@@ -390,6 +393,7 @@ func GetCommitFileDiffContext(ctx context.Context, path, hash, filePath, oldPath
 		status = "R"
 	}
 	res := ParseUnifiedDiff(raw, filePath, oldPath, status, ignoreWhitespace, forceLoad)
+	highlightDiff(ctx, &res)
 	res.ImageDiff = buildCommitImageDiff(path, hash, filePath, oldPath, forceLoad)
 	return res, nil
 }
