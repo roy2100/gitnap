@@ -90,6 +90,33 @@ func validateBranchName(top, branch string) (string, error) {
 	return name, nil
 }
 
+// CreateBranch creates a new local branch at startPoint (or HEAD when empty)
+// and switches to it, returning the refreshed repo state.
+func CreateBranch(path, branch, startPoint string) (RepoInfo, error) {
+	top, err := ValidateRepo(path)
+	if err != nil {
+		return RepoInfo{}, err
+	}
+
+	name, err := validateBranchName(top, branch)
+	if err != nil {
+		return RepoInfo{}, err
+	}
+
+	args := []string{"switch", "-c", name}
+	if sp := strings.TrimSpace(startPoint); sp != "" {
+		if strings.HasPrefix(sp, "-") {
+			return RepoInfo{}, errors.New("invalid start point")
+		}
+		args = append(args, sp)
+	}
+
+	if _, err := runGit(context.Background(), top, args...); err != nil {
+		return RepoInfo{}, err
+	}
+	return GetRepoInfo(top)
+}
+
 // SwitchBranch checks out an existing local branch and returns the refreshed
 // repo state. It never forces: when local changes would be overwritten,
 // git refuses and the error is returned for the UI to display.

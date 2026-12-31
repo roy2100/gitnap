@@ -98,6 +98,7 @@ export interface CommitDetail {
     "dateISO": string;
     "additions": number;
     "deletions": number;
+    "tags"?: string[] | null;
     "files": CommitFile[] | null;
 }
 
@@ -129,6 +130,7 @@ export interface CommitSummary {
     "dateISO": string;
     "relativeDate": string;
     "unpushed": boolean;
+    "tags"?: string[] | null;
 }
 
 /**

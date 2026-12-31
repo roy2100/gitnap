@@ -12,9 +12,26 @@ import type {
 } from "../bindings/gitnap/internal/git/models";
 import type { RepoEntry } from "../bindings/gitnap/internal/store/models";
 import { AddRepoModal } from "./components/AddRepoModal";
+import {
+  CommitContextMenu,
+  type CommitContextMenuState,
+} from "./components/CommitContextMenu";
 import { CommitDetailPane, commitFileKey } from "./components/CommitDetailPane";
 import { ContributionsView } from "./components/ContributionsView";
+import { CreateBranchModal } from "./components/CreateBranchModal";
+import {
+  CreateTagModal,
+  type CommitActionTarget,
+} from "./components/CreateTagModal";
 import { DeleteBranchModal } from "./components/DeleteBranchModal";
+import {
+  DeleteTagModal,
+  type DeleteTagTarget,
+} from "./components/DeleteTagModal";
+import {
+  FileContextMenu,
+  type FileContextMenuState,
+} from "./components/FileContextMenu";
 import { DiffView, type DiffViewMode } from "./components/DiffView";
 import { FolderGit2, Plus } from "./components/Icons";
 import { Sidebar, changeFileKey, type SidebarTab } from "./components/Sidebar";
@@ -84,6 +101,12 @@ export function App(_props: Record<string, never>, ctx: Context) {
   const lastRefreshedAt = signal<Date | null>(null);
   const addModalOpen = signal(false);
   const branchToDelete = signal<BranchInfo | null>(null);
+  const commitMenu = signal<CommitContextMenuState | null>(null);
+  const fileMenu = signal<FileContextMenuState | null>(null);
+  const tagModalTarget = signal<CommitActionTarget | null>(null);
+  const branchModalTarget = signal<CommitActionTarget | null>(null);
+  const deleteTagTarget = signal<DeleteTagTarget | null>(null);
+  const pushingTag = signal("");
   const activityOpen = signal(false);
   const activityRefreshToken = signal(0);
 
@@ -1073,6 +1096,107 @@ export function App(_props: Record<string, never>, ctx: Context) {
     await loadRepositoryData(repoPath, debouncedCommitFilter.peek(), true);
   };
 
+  const handleCopyCommitSha = (commit: CommitSummary) => {
+    void navigator.clipboard?.writeText(commit.hash).catch(() => {});
+  };
+
+  const handleCopyCommitMessage = (commit: CommitSummary) => {
+    void navigator.clipboard?.writeText(commit.subject).catch(() => {});
+  };
+
+  const handleCopyRelativePath = (filePath: string) => {
+    void navigator.clipboard?.writeText(filePath).catch(() => {});
+  };
+
+  const handleCopyFullPath = (filePath: string) => {
+    const repoPath = activeRepoPath.peek().replace(/\/+$/, "");
+    const full = repoPath ? `${repoPath}/${filePath}` : filePath;
+    void navigator.clipboard?.writeText(full).catch(() => {});
+  };
+
+  const handleCreateTag = async (
+    name: string,
+    targetHash: string,
+    message: string
+  ) => {
+    const repoPath = activeRepoPath.peek();
+    if (!repoPath) return;
+    await GitService.CreateTag(repoPath, name, targetHash, message);
+    commitDetailCache.delete(commitDetailKey(repoPath, targetHash));
+    await loadCommitsList(repoPath, debouncedCommitFilter.peek(), true);
+    if (selectedCommitHash.peek() === targetHash) {
+      await loadCommitDetail(
+        repoPath,
+        targetHash,
+        selectedCommitFileKey.peek()
+      );
+    }
+  };
+
+  const handleConfirmDeleteTag = async (
+    tagName: string,
+    commitHash: string
+  ) => {
+    const repoPath = activeRepoPath.peek();
+    if (!repoPath) return;
+    await GitService.DeleteTag(repoPath, tagName);
+    commitDetailCache.delete(commitDetailKey(repoPath, commitHash));
+    await loadCommitsList(repoPath, debouncedCommitFilter.peek(), true);
+    if (selectedCommitHash.peek() === commitHash) {
+      await loadCommitDetail(
+        repoPath,
+        commitHash,
+        selectedCommitFileKey.peek()
+      );
+    }
+  };
+
+  const handlePushTag = async (tagName: string) => {
+    const repoPath = activeRepoPath.peek();
+    if (!repoPath || pushingTag.peek()) return;
+    batch(() => {
+      pushingTag.set(tagName);
+      appError.set("");
+    });
+    try {
+      await GitService.PushTag(repoPath, tagName);
+    } catch (err) {
+      appError.set(formatError(err));
+    } finally {
+      pushingTag.set("");
+    }
+  };
+
+  const handleCreateBranchFromCommit = async (
+    branchName: string,
+    startPoint: string
+  ) => {
+    const repoPath = activeRepoPath.peek();
+    if (!repoPath) return;
+    const info = await GitService.CreateBranch(
+      repoPath,
+      branchName,
+      startPoint
+    );
+    repoInfo.set(info);
+    await loadRepositoryData(repoPath, debouncedCommitFilter.peek(), false);
+  };
+
+  const handleRevertCommit = async (commit: CommitSummary) => {
+    const repoPath = activeRepoPath.peek();
+    if (!repoPath) return;
+    appError.set("");
+    try {
+      const info = await GitService.RevertCommit(repoPath, commit.hash);
+      repoInfo.set(info);
+      await loadRepositoryData(repoPath, debouncedCommitFilter.peek(), false);
+    } catch (err) {
+      appError.set(formatError(err));
+      // Refresh repo state so any merge/revert conflict files appear in Changes.
+      await loadRepositoryData(repoPath, debouncedCommitFilter.peek(), true);
+    }
+  };
+
   const runSyncAction = async (
     action: Exclude<SyncAction, null>,
     fn: (path: string) => Promise<RepoInfo>
@@ -1295,6 +1419,7 @@ export function App(_props: Record<string, never>, ctx: Context) {
   const currentBranch = computed(() => repoInfo.get()?.branch ?? "");
   const isDetached = computed(() => repoInfo.get()?.isDetached ?? false);
   const upstreamName = computed(() => repoInfo.get()?.sync?.upstream ?? "");
+  const hasRemote = computed(() => Boolean(repoInfo.get()?.sync?.remote));
   const aheadCount = computed(() => repoInfo.get()?.sync?.ahead ?? 0);
   const hasCommits = computed(() => repoInfo.get()?.hasCommits ?? true);
   const selectedCommitFileKey = computed(() => {
@@ -1483,6 +1608,14 @@ export function App(_props: Record<string, never>, ctx: Context) {
               onFocusCommitFiles={() =>
                 commitFilesListEl?.focus({ preventScroll: true })
               }
+              onCommitContextMenu={(commit, x, y) => {
+                fileMenu.set(null);
+                commitMenu.set({ commit, x, y });
+              }}
+              onFileContextMenu={(path, x, y) => {
+                commitMenu.set(null);
+                fileMenu.set({ path, x, y });
+              }}
             />
 
             <div
@@ -1568,6 +1701,17 @@ export function App(_props: Record<string, never>, ctx: Context) {
                   onFocusCommitList={() =>
                     historyListEl?.focus({ preventScroll: true })
                   }
+                  hasRemote={hasRemote}
+                  pushingTag={pushingTag}
+                  onRequestCreateTag={(target) => tagModalTarget.set(target)}
+                  onRequestDeleteTag={(name, commitHash) =>
+                    deleteTagTarget.set({ name, commitHash })
+                  }
+                  onPushTag={(tagName) => void handlePushTag(tagName)}
+                  onFileContextMenu={(path, x, y) => {
+                    commitMenu.set(null);
+                    fileMenu.set({ path, x, y });
+                  }}
                 />
               );
             }}
@@ -1586,6 +1730,53 @@ export function App(_props: Record<string, never>, ctx: Context) {
         isDefault={isDeleteBranchDefault}
         onClose={() => branchToDelete.set(null)}
         onConfirmDelete={handleConfirmDeleteBranch}
+      />
+
+      <CommitContextMenu
+        menu={commitMenu}
+        onClose={() => commitMenu.set(null)}
+        onCopySha={handleCopyCommitSha}
+        onCopyMessage={handleCopyCommitMessage}
+        onCreateTag={(c) =>
+          tagModalTarget.set({
+            hash: c.hash,
+            shortHash: c.shortHash,
+            subject: c.subject,
+          })
+        }
+        onCreateBranch={(c) =>
+          branchModalTarget.set({
+            hash: c.hash,
+            shortHash: c.shortHash,
+            subject: c.subject,
+          })
+        }
+        onRevertCommit={(c) => void handleRevertCommit(c)}
+      />
+
+      <CreateTagModal
+        target={tagModalTarget}
+        onClose={() => tagModalTarget.set(null)}
+        onCreateTag={handleCreateTag}
+      />
+
+      <CreateBranchModal
+        target={branchModalTarget}
+        onClose={() => branchModalTarget.set(null)}
+        onCreateBranch={handleCreateBranchFromCommit}
+      />
+
+      <DeleteTagModal
+        tag={deleteTagTarget}
+        onClose={() => deleteTagTarget.set(null)}
+        onConfirmDelete={handleConfirmDeleteTag}
+      />
+
+      <FileContextMenu
+        menu={fileMenu}
+        onClose={() => fileMenu.set(null)}
+        onCopyRelativePath={handleCopyRelativePath}
+        onCopyFullPath={handleCopyFullPath}
       />
     </div>
   );

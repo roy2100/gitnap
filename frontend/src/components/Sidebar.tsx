@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronRight,
   Search,
+  Tag,
   X,
 } from "./Icons";
 import { StatusBadge, splitPath } from "./StatusBadge";
@@ -50,6 +51,8 @@ interface SidebarProps {
   hasCommits: ReadonlySignal<boolean>;
   onHistoryListEl: (el: HTMLDivElement | null) => void;
   onFocusCommitFiles: () => void;
+  onCommitContextMenu?: (commit: CommitSummary, x: number, y: number) => void;
+  onFileContextMenu?: (filePath: string, x: number, y: number) => void;
 }
 
 export function changeFileKey(file: ChangedFile): string {
@@ -442,6 +445,15 @@ export function Sidebar(props: SidebarProps, ctx: Context) {
                               changesListEl?.focus({ preventScroll: true });
                               props.onSelectChange(fileSig.peek());
                             }}
+                            onContextMenu={(e) => {
+                              if (!props.onFileContextMenu) return;
+                              e.preventDefault();
+                              props.onFileContextMenu(
+                                fileSig.peek().path,
+                                e.clientX,
+                                e.clientY
+                              );
+                            }}
                           >
                             <input
                               type="checkbox"
@@ -710,6 +722,11 @@ export function Sidebar(props: SidebarProps, ctx: Context) {
                                 ?.focus({ preventScroll: true });
                               props.onSelectCommit(commit.hash);
                             }}
+                            onContextMenu={(e) => {
+                              if (!props.onCommitContextMenu) return;
+                              e.preventDefault();
+                              props.onCommitContextMenu(commit, e.clientX, e.clientY);
+                            }}
                           >
                             <div className="commit-row-top">
                               <span
@@ -718,15 +735,33 @@ export function Sidebar(props: SidebarProps, ctx: Context) {
                               >
                                 {commit.subject || "(no commit message)"}
                               </span>
-                              {commit.unpushed && (
-                                <span
-                                  className="commit-sync-icon commit-unpushed-icon"
-                                  title="Not pushed to remote"
-                                  aria-label="Unpushed"
-                                >
-                                  <ArrowUp size={12} />
-                                </span>
-                              )}
+                              <div className="commit-row-badges">
+                                {commit.tags && commit.tags.length > 0 && (
+                                  <span
+                                    className="commit-tag-badge"
+                                    title={commit.tags.join(", ")}
+                                  >
+                                    <Tag size={10} />
+                                    <span className="commit-tag-badge-name">
+                                      {commit.tags[0]}
+                                    </span>
+                                    {commit.tags.length > 1 && (
+                                      <span className="commit-tag-badge-more">
+                                        +{commit.tags.length - 1}
+                                      </span>
+                                    )}
+                                  </span>
+                                )}
+                                {commit.unpushed && (
+                                  <span
+                                    className="commit-sync-icon commit-unpushed-icon"
+                                    title="Not pushed to remote"
+                                    aria-label="Unpushed"
+                                  >
+                                    <ArrowUp size={12} />
+                                  </span>
+                                )}
+                              </div>
                             </div>
                             <div className="commit-meta">
                               {commit.author} · {commit.relativeDate}

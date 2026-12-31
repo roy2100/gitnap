@@ -294,6 +294,18 @@ func (s *GitService) ListBranches(path string) (git.BranchList, error) {
 	})
 }
 
+func (s *GitService) CreateBranch(path, branch, startPoint string) (git.RepoInfo, error) {
+	return observeCall("CreateBranch", path, func() (git.RepoInfo, error) {
+		var info git.RepoInfo
+		err := s.coord.Write(context.Background(), path, func() error {
+			var e error
+			info, e = git.CreateBranch(path, branch, startPoint)
+			return e
+		})
+		return info, err
+	})
+}
+
 func (s *GitService) SwitchBranch(path, branch string) (git.RepoInfo, error) {
 	return observeCall("SwitchBranch", path, func() (git.RepoInfo, error) {
 		var info git.RepoInfo
@@ -365,6 +377,42 @@ func (s *GitService) CommitChanges(path, summary, description string, paths []st
 			return e
 		})
 		return info, err
+	})
+}
+
+func (s *GitService) RevertCommit(path, hash string) (git.RepoInfo, error) {
+	return observeCall("RevertCommit", path, func() (git.RepoInfo, error) {
+		var info git.RepoInfo
+		err := s.coord.Write(context.Background(), path, func() error {
+			var e error
+			info, e = git.RevertCommit(path, hash)
+			return e
+		})
+		return info, err
+	})
+}
+
+func (s *GitService) CreateTag(path, name, targetHash, message string) error {
+	return observeErr("CreateTag", path, func() error {
+		return s.coord.Write(context.Background(), path, func() error {
+			return git.CreateTag(path, name, targetHash, message)
+		})
+	})
+}
+
+func (s *GitService) DeleteTag(path, name string) error {
+	return observeErr("DeleteTag", path, func() error {
+		return s.coord.Write(context.Background(), path, func() error {
+			return git.DeleteTag(path, name)
+		})
+	})
+}
+
+func (s *GitService) PushTag(path, name string) error {
+	return observeErr("PushTag", path, func() error {
+		return s.coord.Write(context.Background(), path, func() error {
+			return git.PushTag(path, name)
+		})
 	})
 }
 

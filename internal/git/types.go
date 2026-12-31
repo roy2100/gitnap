@@ -59,9 +59,10 @@ type CommitSummary struct {
 	Subject      string `json:"subject"`
 	Author       string `json:"author"`
 	Email        string `json:"email"`
-	DateISO      string `json:"dateISO"`
-	RelativeDate string `json:"relativeDate"`
-	Unpushed     bool   `json:"unpushed"`
+	DateISO      string   `json:"dateISO"`
+	RelativeDate string   `json:"relativeDate"`
+	Unpushed     bool     `json:"unpushed"`
+	Tags         []string `json:"tags,omitempty"`
 }
 
 // CommitFile represents a file modified inside a specific commit.
@@ -85,6 +86,7 @@ type CommitDetail struct {
 	DateISO   string       `json:"dateISO"`
 	Additions int          `json:"additions"`
 	Deletions int          `json:"deletions"`
+	Tags      []string     `json:"tags,omitempty"`
 	Files     []CommitFile `json:"files"`
 }
 

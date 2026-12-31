@@ -316,6 +316,15 @@ func (a *apiServer) handleRPC(w http.ResponseWriter, r *http.Request) {
 		if err = decodeJSONBody(r, &req); err == nil {
 			res, err = a.svc.ListBranches(req.Path)
 		}
+	case "CreateBranch":
+		var req struct {
+			Path       string `json:"path"`
+			Branch     string `json:"branch"`
+			StartPoint string `json:"startPoint"`
+		}
+		if err = decodeJSONBody(r, &req); err == nil {
+			res, err = a.svc.CreateBranch(req.Path, req.Branch, req.StartPoint)
+		}
 	case "SwitchBranch":
 		var req struct {
 			Path   string `json:"path"`
@@ -370,6 +379,40 @@ func (a *apiServer) handleRPC(w http.ResponseWriter, r *http.Request) {
 		}
 		if err = decodeJSONBody(r, &req); err == nil {
 			res, err = a.svc.CommitChanges(req.Path, req.Summary, req.Description, req.Paths)
+		}
+	case "RevertCommit":
+		var req struct {
+			Path string `json:"path"`
+			Hash string `json:"hash"`
+		}
+		if err = decodeJSONBody(r, &req); err == nil {
+			res, err = a.svc.RevertCommit(req.Path, req.Hash)
+		}
+	case "CreateTag":
+		var req struct {
+			Path       string `json:"path"`
+			Name       string `json:"name"`
+			TargetHash string `json:"targetHash"`
+			Message    string `json:"message"`
+		}
+		if err = decodeJSONBody(r, &req); err == nil {
+			err = a.svc.CreateTag(req.Path, req.Name, req.TargetHash, req.Message)
+		}
+	case "DeleteTag":
+		var req struct {
+			Path string `json:"path"`
+			Name string `json:"name"`
+		}
+		if err = decodeJSONBody(r, &req); err == nil {
+			err = a.svc.DeleteTag(req.Path, req.Name)
+		}
+	case "PushTag":
+		var req struct {
+			Path string `json:"path"`
+			Name string `json:"name"`
+		}
+		if err = decodeJSONBody(r, &req); err == nil {
+			err = a.svc.PushTag(req.Path, req.Name)
 		}
 	case "GetWorkingChanges":
 		var req struct {

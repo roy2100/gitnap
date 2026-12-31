@@ -5,6 +5,7 @@ import type {
   DiffResult,
 } from "../../bindings/gitnap/internal/git/models";
 import { createVirtualizer } from "../lib/virtualizer";
+import type { CommitActionTarget } from "./CreateTagModal";
 import { DiffView, type DiffViewMode } from "./DiffView";
 import {
   Check,
@@ -12,6 +13,10 @@ import {
   ChevronUp,
   Copy,
   GitCommitHorizontal,
+  Plus,
+  Tag,
+  Upload,
+  X,
 } from "./Icons";
 import { StatusBadge, splitPath } from "./StatusBadge";
 
@@ -34,6 +39,12 @@ interface CommitDetailPaneProps {
   onForceLoad: () => void;
   onFilesListEl: (el: HTMLDivElement | null) => void;
   onFocusCommitList: () => void;
+  hasRemote?: ReadonlySignal<boolean>;
+  pushingTag?: ReadonlySignal<string>;
+  onRequestCreateTag?: (target: CommitActionTarget) => void;
+  onRequestDeleteTag?: (tagName: string, commitHash: string) => void;
+  onPushTag?: (tagName: string) => void;
+  onFileContextMenu?: (filePath: string, x: number, y: number) => void;
 }
 
 export function commitFileKey(file: CommitFile): string {
@@ -238,7 +249,70 @@ export function CommitDetailPane(props: CommitDetailPaneProps, ctx: Context) {
                 <h2 className="commit-header-title">
                   {detail.subject || "(no commit message)"}
                 </h2>
+                {props.onRequestCreateTag && (
+                  <button
+                    type="button"
+                    className="commit-add-tag-btn"
+                    title="Create tag on this commit"
+                    onClick={() =>
+                      props.onRequestCreateTag?.({
+                        hash: detail.hash,
+                        shortHash: detail.shortHash,
+                        subject: detail.subject,
+                      })
+                    }
+                  >
+                    <Plus size={11} />
+                    <span>Tag</span>
+                  </button>
+                )}
               </div>
+
+              {detail.tags && detail.tags.length > 0 && (
+                <div className="commit-tags-row" aria-label="Commit tags">
+                  {detail.tags.map((tag) => (
+                    <span className="commit-tag-pill">
+                      <Tag size={11} className="commit-tag-pill-icon" />
+                      <span className="commit-tag-pill-name">{tag}</span>
+                      {() => {
+                        if (!props.onPushTag || !props.hasRemote?.get()) {
+                          return null;
+                        }
+                        const isPushing = props.pushingTag?.get() === tag;
+                        return (
+                          <button
+                            type="button"
+                            className="commit-tag-action"
+                            title={
+                              isPushing
+                                ? `Pushing tag ${tag}...`
+                                : `Push tag ${tag} to remote`
+                            }
+                            aria-label={`Push tag ${tag}`}
+                            disabled={isPushing}
+                            onClick={() => props.onPushTag?.(tag)}
+                          >
+                            <Upload size={10} />
+                          </button>
+                        );
+                      }}
+                      {props.onRequestDeleteTag && (
+                        <button
+                          type="button"
+                          className="commit-tag-action commit-tag-action-danger"
+                          title={`Delete local tag ${tag}`}
+                          aria-label={`Delete tag ${tag}`}
+                          onClick={() =>
+                            props.onRequestDeleteTag?.(tag, detail.hash)
+                          }
+                        >
+                          <X size={10} />
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              )}
 
               {body && (
                 <div className="commit-body-wrap">
@@ -416,6 +490,11 @@ export function CommitDetailPane(props: CommitDetailPaneProps, ctx: Context) {
                               onClick={() => {
                                 filesListEl.peek()?.focus({ preventScroll: true });
                                 props.onSelectFile(file);
+                              }}
+                              onContextMenu={(e) => {
+                                if (!props.onFileContextMenu) return;
+                                e.preventDefault();
+                                props.onFileContextMenu(file.path, e.clientX, e.clientY);
                               }}
                             >
                               <div className="file-path-stack">

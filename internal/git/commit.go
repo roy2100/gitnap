@@ -88,3 +88,31 @@ func CommitChanges(path, summary, description string, selectedPaths []string) (R
 
 	return GetRepoInfo(top)
 }
+
+// RevertCommit creates a new commit that reverts the specified commit hash.
+// For merge commits, it automatically passes `-m 1` (mainline parent 1).
+func RevertCommit(path, hash string) (RepoInfo, error) {
+	top, err := ValidateRepo(path)
+	if err != nil {
+		return RepoInfo{}, err
+	}
+
+	target := strings.TrimSpace(hash)
+	if target == "" || strings.HasPrefix(target, "-") {
+		return RepoInfo{}, errors.New("invalid commit hash")
+	}
+
+	args := []string{"revert", "--no-edit"}
+	// Detect merge commits (more than one parent) so `-m 1` can be supplied.
+	if parentsOut, err := runGit(context.Background(), top, "rev-list", "--parents", "-n", "1", target); err == nil {
+		if len(strings.Fields(strings.TrimSpace(string(parentsOut)))) > 2 {
+			args = append(args, "-m", "1")
+		}
+	}
+	args = append(args, target)
+
+	if _, err := runGit(context.Background(), top, args...); err != nil {
+		return RepoInfo{}, err
+	}
+	return GetRepoInfo(top)
+}

@@ -65,8 +65,20 @@ export function CommitChanges(path: string, summary: string, description: string
     return rpc("CommitChanges", { path, summary, description, paths: paths ?? [] });
 }
 
+export function CreateBranch(path: string, branch: string, startPoint: string): Promise<git$0.RepoInfo> {
+    return rpc("CreateBranch", { path, branch, startPoint });
+}
+
+export function CreateTag(path: string, name: string, targetHash: string, message: string): Promise<void> {
+    return rpc("CreateTag", { path, name, targetHash, message });
+}
+
 export function DeleteBranch(path: string, branch: string, force: boolean): Promise<void> {
     return rpc("DeleteBranch", { path, branch, force });
+}
+
+export function DeleteTag(path: string, name: string): Promise<void> {
+    return rpc("DeleteTag", { path, name });
 }
 
 export function FetchRemote(path: string): Promise<git$0.RepoInfo> {
@@ -145,6 +157,14 @@ export function PullBranch(path: string): Promise<git$0.RepoInfo> {
 
 export function PushBranch(path: string): Promise<git$0.RepoInfo> {
     return rpc("PushBranch", { path });
+}
+
+export function PushTag(path: string, name: string): Promise<void> {
+    return rpc("PushTag", { path, name });
+}
+
+export function RevertCommit(path: string, hash: string): Promise<git$0.RepoInfo> {
+    return rpc("RevertCommit", { path, hash });
 }
 
 export function RemoveRepo(path: string): Promise<store$0.Config> {

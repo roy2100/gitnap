@@ -266,6 +266,13 @@ func GetCommits(path string, skip, limit int, query string) ([]CommitSummary, er
 				}
 			}
 		}
+		if tagsByCommit := getTagsByCommit(path); len(tagsByCommit) > 0 {
+			for i := range commits {
+				if tags, ok := tagsByCommit[commits[i].Hash]; ok {
+					commits[i].Tags = tags
+				}
+			}
+		}
 	}
 	return commits, nil
 }
@@ -326,6 +333,7 @@ func GetCommitDetail(path, hash string) (CommitDetail, error) {
 		Author:    fields[4],
 		Email:     fields[5],
 		DateISO:   fields[6],
+		Tags:      getCommitTags(path, fields[0]),
 		Files:     []CommitFile{},
 	}
 
