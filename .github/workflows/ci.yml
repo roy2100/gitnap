@@ -35,6 +35,14 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/highlighter
+
       - name: Install frontend dependencies
         working-directory: frontend
         run: pnpm install --frozen-lockfile
@@ -46,5 +54,11 @@ jobs:
           pnpm test
           pnpm build
 
+      - name: Build Rust highlighter
+        working-directory: native/highlighter
+        run: cargo build --release
+
       - name: Run Go tests
+        env:
+          CGO_ENABLED: "1"
         run: go test -count=1 ./...
