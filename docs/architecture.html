@@ -1,0 +1,887 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GitNap Architecture</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-muted: #f1f5f9;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --text-subtle: #64748b;
+      --accent: #0ea5e9;
+      --accent-hover: #0284c7;
+      --radius: 12px;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", "Helvetica Neue", sans-serif;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .page {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 28px 24px 64px;
+    }
+
+    header.topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .brand p {
+      margin: 4px 0 0;
+      font-size: 13.5px;
+      color: var(--text-subtle);
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .nav-pill, .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      text-decoration: none;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .nav-pill {
+      background: var(--surface);
+      color: var(--text-muted);
+      border: 1px solid var(--border);
+    }
+
+    .nav-pill:hover {
+      border-color: #cbd5e1;
+      color: var(--text);
+    }
+
+    .btn {
+      background: var(--text);
+      color: #ffffff;
+      border: 1px solid var(--text);
+    }
+
+    .btn:hover {
+      background: #1e293b;
+    }
+
+    .btn.secondary {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .btn.secondary:hover {
+      background: var(--surface-muted);
+    }
+
+    section.card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 20px 22px 24px;
+      margin-bottom: 24px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .section-head h2 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+    }
+
+    .section-head span {
+      font-size: 12.5px;
+      color: var(--text-subtle);
+    }
+
+    .diagram-wrap {
+      width: 100%;
+      overflow-x: auto;
+      border-radius: 10px;
+      background: #f8fafc;
+    }
+
+    .diagram-wrap svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      min-width: 960px;
+    }
+
+    .mermaid-wrap {
+      width: 100%;
+      overflow-x: auto;
+      border-radius: 10px;
+      background: #f8fafc;
+      padding: 20px;
+      display: flex;
+      justify-content: center;
+    }
+
+    .mermaid-wrap .mermaid {
+      width: 100%;
+      text-align: center;
+    }
+
+    .mermaid-source {
+      display: none;
+      margin: 12px 0 0;
+      padding: 14px 16px;
+      border-radius: 8px;
+      background: #0f172a;
+      color: #e2e8f0;
+      font-family: "SF Mono", Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.55;
+      overflow-x: auto;
+      white-space: pre;
+    }
+
+    .mermaid-source.visible {
+      display: block;
+    }
+
+    .section-tools {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-xs {
+      padding: 4px 10px;
+      font-size: 12px;
+      border-radius: 6px;
+      background: var(--surface);
+      color: var(--text-muted);
+      border: 1px solid var(--border);
+      cursor: pointer;
+    }
+
+    .btn-xs:hover {
+      background: var(--surface-muted);
+      color: var(--text);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+    }
+
+    thead th {
+      text-align: left;
+      padding: 10px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-subtle);
+      background: var(--surface-muted);
+      border-bottom: 1px solid var(--border);
+    }
+
+    tbody td {
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+      color: var(--text-muted);
+    }
+
+    tbody tr:last-child td {
+      border-bottom: none;
+    }
+
+    tbody td:first-child {
+      white-space: nowrap;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    tbody td:nth-child(2) {
+      white-space: nowrap;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    code {
+      font-family: "SF Mono", Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      background: var(--surface-muted);
+      color: #0f172a;
+      padding: 2px 6px;
+      border-radius: 5px;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+
+    .b-blue { background: #e0f2fe; color: #0369a1; }
+    .b-teal { background: #ccfbf1; color: #0f766e; }
+    .b-indigo { background: #e0e7ff; color: #4338ca; }
+    .b-orange { background: #ffedd5; color: #c2410c; }
+
+    footer {
+      text-align: center;
+      font-size: 12px;
+      color: var(--text-subtle);
+      margin-top: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header class="topbar">
+      <div class="brand">
+        <h1>GitNap Architecture</h1>
+        <p>Swift MacWebShell · underreact + TypeScript · Go HTTP/SSE Core · Rust CGO Highlighter</p>
+      </div>
+      <div class="actions">
+        <a class="nav-pill" href="#layered">分层架构</a>
+        <a class="nav-pill" href="#mermaid">Mermaid 拓扑</a>
+        <a class="nav-pill" href="#flows">核心链路</a>
+        <a class="nav-pill" href="#modules">模块索引</a>
+        <button class="btn secondary" id="exportSvgBtn" type="button">导出 SVG</button>
+        <button class="btn" id="exportPngBtn" type="button">导出 PNG (2x)</button>
+      </div>
+    </header>
+
+    <!-- Section 1: Layered Architecture Diagram -->
+    <section class="card" id="layered">
+      <div class="section-head">
+        <h2>系统分层架构图 (Layered Architecture)</h2>
+        <span>矢量内联 · 离线可用</span>
+      </div>
+      <div class="diagram-wrap">
+        <svg id="layeredSvg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 880" width="1280" height="880">
+          <defs>
+            <style>
+              .title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Display", sans-serif; font-size: 22px; font-weight: 700; fill: #0F172A; }
+              .subtitle { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", sans-serif; font-size: 13px; font-weight: 400; fill: #64748B; }
+              .layer-label { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Display", sans-serif; font-size: 20px; font-weight: 700; fill: #FFFFFF; text-anchor: middle; }
+              .layer-sub { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; font-size: 11px; font-weight: 600; fill: rgba(255,255,255,0.88); text-anchor: middle; letter-spacing: 0.5px; }
+              .group-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", sans-serif; font-size: 14px; font-weight: 700; fill: #1E293B; text-anchor: middle; }
+              .card-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", sans-serif; font-size: 14px; font-weight: 600; fill: #0F172A; text-anchor: middle; }
+              .card-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", sans-serif; font-size: 11.5px; font-weight: 400; fill: #475569; text-anchor: middle; }
+              .card-title-sm { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", sans-serif; font-size: 13px; font-weight: 600; fill: #0F172A; text-anchor: middle; }
+              .card-sub-sm { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", sans-serif; font-size: 11px; font-weight: 400; fill: #475569; text-anchor: middle; }
+              .pill-text { font-family: "SF Mono", Menlo, Monaco, Consolas, monospace; font-size: 11.5px; font-weight: 500; fill: #334155; text-anchor: middle; }
+              .db-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", sans-serif; font-size: 14px; font-weight: 700; fill: #0F172A; text-anchor: middle; }
+              .db-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", sans-serif; font-size: 11px; font-weight: 400; fill: #475569; text-anchor: middle; }
+            </style>
+            <filter id="cardShadow" x="-4%" y="-4%" width="108%" height="112%">
+              <feDropShadow dx="0" dy="1" stdDeviation="1.5" flood-color="#0F172A" flood-opacity="0.06"/>
+            </filter>
+          </defs>
+
+          <rect x="0" y="0" width="1280" height="880" fill="#F8FAFC"/>
+          <rect x="20" y="16" width="1240" height="848" rx="14" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.5"/>
+
+          <text x="44" y="52" class="title">GitNap 系统分层架构图</text>
+          <text x="1240" y="51" class="subtitle" text-anchor="end">MacWebShell (Swift)  ·  underreact + TypeScript  ·  Go Core (HTTP / SSE)  ·  Rust CGO Highlighter</text>
+
+          <!-- LAYER 1: 展现层 -->
+          <g transform="translate(36, 72)">
+            <polygon points="16,0 132,0 132,124 16,124 0,62" fill="#0EA5E9" stroke="#0284C7" stroke-width="1.5"/>
+            <text x="72" y="58" class="layer-label">展现层</text>
+            <text x="72" y="78" class="layer-sub">PRESENTATION</text>
+
+            <rect x="144" y="0" width="1064" height="124" rx="8" fill="#E0F2FE" stroke="#38BDF8" stroke-width="1.5" stroke-dasharray="7 4"/>
+
+            <rect x="160" y="14" width="242" height="96" rx="8" fill="#FFFFFF" stroke="#7DD3FC" stroke-width="1.5" filter="url(#cardShadow)"/>
+            <text x="281" y="42" class="card-title">macOS 原生壳 (MacWebShell)</text>
+            <text x="281" y="64" class="card-sub">Swift / AppKit · WKWebView</text>
+            <text x="281" y="84" class="card-sub">原生窗口持久化 · Repository 菜单</text>
+
+            <rect x="418" y="14" width="276" height="96" rx="8" fill="#FFFFFF" stroke="#7DD3FC" stroke-width="1.5" filter="url(#cardShadow)"/>
+            <text x="556" y="42" class="card-title">核心视图 (underreact + TS)</text>
+            <text x="556" y="64" class="card-sub">TopBar · Sidebar (Changes / History)</text>
+            <text x="556" y="84" class="card-sub">CommitDetailPane · ContributionsView</text>
+
+            <rect x="710" y="14" width="246" height="96" rx="8" fill="#FFFFFF" stroke="#7DD3FC" stroke-width="1.5" filter="url(#cardShadow)"/>
+            <text x="833" y="42" class="card-title">Diff 与交互组件</text>
+            <text x="833" y="64" class="card-sub">DiffView (虚拟滚动 / 搜索)</text>
+            <text x="833" y="84" class="card-sub">ImageDiffView · 右键菜单 · 弹窗</text>
+
+            <rect x="972" y="14" width="220" height="96" rx="8" fill="#FFFFFF" stroke="#7DD3FC" stroke-width="1.5" filter="url(#cardShadow)"/>
+            <text x="1082" y="42" class="card-title">前端状态与缓存</text>
+            <text x="1082" y="64" class="card-sub">Signal 响应式 · 单调序号防竞态</text>
+            <text x="1082" y="84" class="card-sub">有界 LRU Cache (Diff / Commit)</text>
+          </g>
+
+          <!-- LAYER 2: 通讯层 -->
+          <g transform="translate(36, 210)">
+            <polygon points="16,0 132,0 132,88 16,88 0,44" fill="#14B8A6" stroke="#0D9488" stroke-width="1.5"/>
+            <text x="72" y="42" class="layer-label">通讯层</text>
+            <text x="72" y="60" class="layer-sub">TRANSPORT</text>
+
+            <rect x="144" y="0" width="1064" height="88" rx="8" fill="#CCFBF1" stroke="#2DD4BF" stroke-width="1.5"/>
+
+            <rect x="160" y="14" width="194" height="60" rx="8" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1.2" filter="url(#cardShadow)"/>
+            <text x="257" y="40" class="card-title-sm">HTTP JSON RPC</text>
+            <text x="257" y="59" class="card-sub-sm">POST /api/rpc/*</text>
+
+            <rect x="370" y="14" width="194" height="60" rx="8" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1.2" filter="url(#cardShadow)"/>
+            <text x="467" y="40" class="card-title-sm">SSE 实时事件流</text>
+            <text x="467" y="59" class="card-sub-sm">GET /api/events · repo_changed</text>
+
+            <rect x="580" y="14" width="194" height="60" rx="8" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1.2" filter="url(#cardShadow)"/>
+            <text x="677" y="40" class="card-title-sm">Shell 控制通道</text>
+            <text x="677" y="59" class="card-sub-sm">/api/shell/* · /healthz</text>
+
+            <rect x="790" y="14" width="194" height="60" rx="8" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1.2" filter="url(#cardShadow)"/>
+            <text x="887" y="40" class="card-title-sm">鉴权与安全边界</text>
+            <text x="887" y="59" class="card-sub-sm">127.0.0.1 · Token · CORS</text>
+
+            <rect x="1000" y="14" width="192" height="60" rx="8" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1.2" filter="url(#cardShadow)"/>
+            <text x="1096" y="40" class="card-title-sm">本地静态资源</text>
+            <text x="1096" y="59" class="card-sub-sm">app://localhost (前端包)</text>
+          </g>
+
+          <!-- LAYER 3: 服务层 -->
+          <g transform="translate(36, 312)">
+            <polygon points="16,0 132,0 132,404 16,404 0,202" fill="#6366F1" stroke="#4F46E5" stroke-width="1.5"/>
+            <text x="72" y="196" class="layer-label">服务层</text>
+            <text x="72" y="216" class="layer-sub">GITNAP-CORE (GO)</text>
+
+            <rect x="144" y="0" width="1064" height="404" rx="8" fill="#E0E7FF" stroke="#818CF8" stroke-width="1.5"/>
+
+            <!-- Left Column -->
+            <rect x="160" y="14" width="236" height="248" rx="8" fill="#FFFBEB" stroke="#94A3B8" stroke-width="1.3" stroke-dasharray="6 4"/>
+            <text x="278" y="38" class="group-title">监听 &amp; 观测</text>
+
+            <rect x="174" y="52" width="208" height="60" rx="6" fill="#A7F3D0" stroke="#10B981" stroke-width="1.2"/>
+            <text x="278" y="76" class="card-title-sm">Watcher Manager</text>
+            <text x="278" y="95" class="card-sub-sm">fsnotify · 防抖合并 (worktree/git)</text>
+
+            <rect x="174" y="122" width="208" height="60" rx="6" fill="#A7F3D0" stroke="#10B981" stroke-width="1.2"/>
+            <text x="278" y="146" class="card-title-sm">Logger &amp; Telemetry</text>
+            <text x="278" y="165" class="card-sub-sm">slog 结构化日志 · 慢调用告警</text>
+
+            <rect x="174" y="192" width="208" height="58" rx="6" fill="#A7F3D0" stroke="#10B981" stroke-width="1.2"/>
+            <text x="278" y="216" class="card-title-sm">Memory Monitor</text>
+            <text x="278" y="235" class="card-sub-sm">周期内存采样 · 进程保活退出</text>
+
+            <!-- Center Top -->
+            <rect x="410" y="14" width="532" height="64" rx="8" fill="#FFFBEB" stroke="#94A3B8" stroke-width="1.3"/>
+            <rect x="424" y="24" width="244" height="44" rx="6" fill="#FDE68A" stroke="#D97706" stroke-width="1.2"/>
+            <text x="546" y="43" class="card-title-sm">GitService 服务编排</text>
+            <text x="546" y="59" class="card-sub-sm">gitservice.go · 统一 RPC 分发</text>
+
+            <rect x="682" y="24" width="246" height="44" rx="6" fill="#FDE68A" stroke="#D97706" stroke-width="1.2"/>
+            <text x="805" y="43" class="card-title-sm">启动快照预热</text>
+            <text x="805" y="59" class="card-sub-sm">prewarmStartup · 首屏单次水合</text>
+
+            <!-- Center Middle -->
+            <rect x="410" y="88" width="532" height="174" rx="8" fill="#FFFBEB" stroke="#94A3B8" stroke-width="1.3"/>
+            <text x="676" y="111" class="group-title">核心 Git 业务域 (internal/git)</text>
+
+            <rect x="424" y="122" width="246" height="128" rx="6" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2" stroke-dasharray="5 3"/>
+            <rect x="436" y="132" width="222" height="48" rx="5" fill="#FFEDD5" stroke="#FB923C" stroke-width="1.2"/>
+            <text x="547" y="152" class="card-title-sm">检视查询 (只读无锁)</text>
+            <text x="547" y="170" class="card-sub-sm">Repo / Commits / Activity / Image</text>
+
+            <rect x="436" y="190" width="222" height="48" rx="5" fill="#FFEDD5" stroke="#FB923C" stroke-width="1.2"/>
+            <text x="547" y="210" class="card-title-sm">Diff &amp; Porcelain 解析</text>
+            <text x="547" y="228" class="card-sub-sm">parser.go · 行内 Word-Diff 片段</text>
+
+            <rect x="682" y="122" width="246" height="128" rx="6" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2" stroke-dasharray="5 3"/>
+            <rect x="694" y="132" width="222" height="48" rx="5" fill="#FFEDD5" stroke="#FB923C" stroke-width="1.2"/>
+            <text x="805" y="152" class="card-title-sm">提交与工作区操作</text>
+            <text x="805" y="170" class="card-sub-sm">Commit / Amend / Undo / Discard</text>
+
+            <rect x="694" y="190" width="222" height="48" rx="5" fill="#FFEDD5" stroke="#FB923C" stroke-width="1.2"/>
+            <text x="805" y="210" class="card-title-sm">分支 · 标签 · 远端同步</text>
+            <text x="805" y="228" class="card-sub-sm">Branch / Tag / Fetch / Pull / Push</text>
+
+            <!-- Right Column -->
+            <rect x="956" y="14" width="236" height="248" rx="8" fill="#FFFBEB" stroke="#94A3B8" stroke-width="1.3" stroke-dasharray="6 4"/>
+            <text x="1074" y="38" class="group-title">并发 &amp; 缓存</text>
+
+            <rect x="970" y="52" width="208" height="60" rx="6" fill="#A7F3D0" stroke="#10B981" stroke-width="1.2"/>
+            <text x="1074" y="76" class="card-title-sm">RepoCoordinator</text>
+            <text x="1074" y="95" class="card-sub-sm">按仓库读写锁 · Singleflight</text>
+
+            <rect x="970" y="122" width="208" height="60" rx="6" fill="#A7F3D0" stroke="#10B981" stroke-width="1.2"/>
+            <text x="1074" y="146" class="card-title-sm">DiffCache</text>
+            <text x="1074" y="165" class="card-sub-sm">字节/代际有界 Commit Diff 缓存</text>
+
+            <rect x="970" y="192" width="208" height="58" rx="6" fill="#A7F3D0" stroke="#10B981" stroke-width="1.2"/>
+            <text x="1074" y="216" class="card-title-sm">External Openers</text>
+            <text x="1074" y="235" class="card-sub-sm">Terminal / Finder / VS Code / Web</text>
+
+            <!-- Bottom Row 1 -->
+            <rect x="160" y="274" width="1032" height="64" rx="8" fill="#FFFBEB" stroke="#94A3B8" stroke-width="1.3" stroke-dasharray="6 4"/>
+
+            <rect x="174" y="284" width="328" height="44" rx="6" fill="#A7F3D0" stroke="#10B981" stroke-width="1.2"/>
+            <text x="338" y="303" class="card-title-sm">Rust 语法高亮引擎 (CGO)</text>
+            <text x="338" y="319" class="card-sub-sm">libgitnap_hl.a · syntect · 预算熔断保护</text>
+
+            <rect x="514" y="284" width="332" height="44" rx="6" fill="#A7F3D0" stroke="#10B981" stroke-width="1.2"/>
+            <text x="680" y="303" class="card-title-sm">Git CLI 执行器 (runner.go)</text>
+            <text x="680" y="319" class="card-sub-sm">GIT_OPTIONAL_LOCKS=0 · -z · literal-pathspecs</text>
+
+            <rect x="858" y="284" width="320" height="44" rx="6" fill="#A7F3D0" stroke="#10B981" stroke-width="1.2"/>
+            <text x="1018" y="303" class="card-title-sm">配置存储服务 (internal/store)</text>
+            <text x="1018" y="319" class="card-sub-sm">原子写入 · 仓库列表 / 窗口尺寸 / Diff 偏好</text>
+
+            <!-- Bottom Row 2 -->
+            <rect x="160" y="348" width="1032" height="42" rx="6" fill="#FFFBEB" stroke="#CBD5E1" stroke-width="1"/>
+            <text x="676" y="374" class="pill-text">Go stdlib net/http  ·  fsnotify  ·  CGO + Rust syntect  ·  Zero-VDOM underreact  ·  Swift MacWebShell</text>
+          </g>
+
+          <!-- LAYER 4: 数据层 -->
+          <g transform="translate(36, 730)">
+            <polygon points="16,0 132,0 132,118 16,118 0,59" fill="#F97316" stroke="#EA580C" stroke-width="1.5"/>
+            <text x="72" y="56" class="layer-label">数据层</text>
+            <text x="72" y="75" class="layer-sub">DATA &amp; OS</text>
+
+            <rect x="144" y="0" width="1064" height="118" rx="8" fill="#FFEDD5" stroke="#FB923C" stroke-width="1.5"/>
+
+            <g transform="translate(200, 14)">
+              <path d="M0,16 L0,74 A96,14 0 0,0 192,74 L192,16 Z" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+              <ellipse cx="96" cy="16" rx="96" ry="14" fill="#F8FAFC" stroke="#475569" stroke-width="1.4"/>
+              <text x="96" y="50" class="db-title">Local Git Repos</text>
+              <text x="96" y="69" class="db-sub">.git 元数据 + Worktree</text>
+            </g>
+
+            <g transform="translate(454, 14)">
+              <path d="M0,16 L0,74 A96,14 0 0,0 192,74 L192,16 Z" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+              <ellipse cx="96" cy="16" rx="96" ry="14" fill="#F8FAFC" stroke="#475569" stroke-width="1.4"/>
+              <text x="96" y="50" class="db-title">config.json</text>
+              <text x="96" y="69" class="db-sub">UserConfigDir/gitnap</text>
+            </g>
+
+            <g transform="translate(708, 14)">
+              <path d="M0,16 L0,74 A96,14 0 0,0 192,74 L192,16 Z" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+              <ellipse cx="96" cy="16" rx="96" ry="14" fill="#F8FAFC" stroke="#475569" stroke-width="1.4"/>
+              <text x="96" y="50" class="db-title">System git CLI</text>
+              <text x="96" y="69" class="db-sub">本地 Git 二进制可执行文件</text>
+            </g>
+
+            <g transform="translate(962, 14)">
+              <path d="M0,16 L0,74 A96,14 0 0,0 192,74 L192,16 Z" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+              <ellipse cx="96" cy="16" rx="96" ry="14" fill="#F8FAFC" stroke="#475569" stroke-width="1.4"/>
+              <text x="96" y="50" class="db-title">OS Apps &amp; Logs</text>
+              <text x="96" y="69" class="db-sub">Finder / Terminal / 日志目录</text>
+            </g>
+          </g>
+        </svg>
+      </div>
+    </section>
+
+    <!-- Section 1.5: Mermaid Component Topology -->
+    <section class="card" id="mermaid">
+      <div class="section-head">
+        <h2>组件调用拓扑图 (Mermaid Flowchart)</h2>
+        <div class="section-tools">
+          <span id="mermaidStatus">由 mermaid@11 实时渲染</span>
+          <button class="btn-xs" id="toggleMermaidSourceBtn" type="button">查看源码</button>
+          <button class="btn-xs" id="copyMermaidBtn" type="button">复制源码</button>
+        </div>
+      </div>
+      <div class="mermaid-wrap">
+        <pre class="mermaid" id="mermaidDiagram">flowchart TB
+    subgraph macOS["macOS Native Shell (macos/)"]
+        Shell["MacWebApp / AppKit&lt;br/&gt;main.swift"]
+        Menu["Native Menus &amp; Dialogs&lt;br/&gt;Terminal / Finder / VS Code / Remote"]
+        WebView["WKWebView&lt;br/&gt;app://localhost"]
+        Shell --&gt; Menu
+        Shell --&gt; WebView
+    end
+
+    subgraph Frontend["Frontend (frontend/src/ - underreact + TS)"]
+        App["App.tsx&lt;br/&gt;Signals / Async Seq Guards / Bounded LRU"]
+        UI["UI Components&lt;br/&gt;TopBar / Sidebar / DiffView / ImageDiffView&lt;br/&gt;CommitDetailPane / ContributionsView / Modals"]
+        Lib["Client Libs&lt;br/&gt;virtualizer / diffSearch / lruCache"]
+        Client["RPC &amp; SSE Client&lt;br/&gt;frontend/bindings/gitnap"]
+        App --&gt; UI
+        UI --&gt; Lib
+        App --&gt; Client
+    end
+
+    subgraph GoCore["Go Core Process: gitnap-core (main.go, server.go, gitservice.go)"]
+        HTTP["HTTP &amp; SSE Server (server.go)&lt;br/&gt;CORS + X-MacWebShell-Token&lt;br/&gt;/healthz | /api/rpc/* | /api/events | /api/shell/*"]
+        Svc["GitService (gitservice.go)&lt;br/&gt;Startup Prewarm / Logging / RPC Dispatch"]
+        Coord["RepoCoordinator&lt;br/&gt;Per-Repo RW Lock + Snapshot Singleflight"]
+        Cache["DiffCache&lt;br/&gt;Byte-Bounded Commit Diff Cache"]
+        Watcher["Watcher Manager (internal/watcher)&lt;br/&gt;fsnotify + Debounce/Coalesce"]
+        Store["Config Store (internal/store)&lt;br/&gt;Atomic JSON Persistence"]
+        Ext["External Openers (open_external.go)&lt;br/&gt;Terminal / Finder / VS Code / Remote"]
+        Log["Logger &amp; Memory Monitor&lt;br/&gt;internal/logger"]
+
+        HTTP --&gt; Svc
+        HTTP --&gt; Watcher
+        HTTP --&gt; Ext
+        HTTP --&gt; Store
+        Svc --&gt; Coord
+        Svc --&gt; Cache
+        Svc --&gt; Store
+    end
+
+    subgraph GitDomain["Git Domain &amp; Native Highlighter"]
+        GitOps["Git Operations (internal/git)&lt;br/&gt;repo / branch / commit / discard / sync&lt;br/&gt;tag / remote / image / activity"]
+        Parser["Diff &amp; Porcelain Parser&lt;br/&gt;parser.go (Word-Diff Segments)"]
+        Runner["Git CLI Runner (runner.go)&lt;br/&gt;GIT_OPTIONAL_LOCKS=0 / -z / literal-pathspecs"]
+        RustHL["Rust Syntax Highlighter (native/highlighter)&lt;br/&gt;CGO -&gt; libgitnap_hl.a (syntect)"]
+
+        GitOps --&gt; Runner
+        GitOps --&gt; Parser
+        Parser --&gt; RustHL
+    end
+
+    subgraph OS["Local OS &amp; Filesystem"]
+        GitCLI["git CLI"]
+        Repos["Local Git Repositories&lt;br/&gt;(.git + Worktree)"]
+        CfgFile["UserConfigDir/gitnap/config.json"]
+        OSApps["macOS Apps&lt;br/&gt;Terminal / Finder / VS Code / Browser"]
+    end
+
+    WebView --&gt; App
+    Shell -- "Spawns &amp; monitors&lt;br/&gt;(/healthz, window-size)" --&gt; HTTP
+    Menu -- "POST /api/shell/open-external" --&gt; HTTP
+    Client -- "POST /api/rpc/*" --&gt; HTTP
+    HTTP -. "SSE: repo_changed&lt;br/&gt;(worktree | git)" .-&gt; Client
+
+    Coord --&gt; GitOps
+    Runner --&gt; GitCLI --&gt; Repos
+    Watcher -. "fsnotify watch" .-&gt; Repos
+    Store --&gt; CfgFile
+    Ext --&gt; OSApps</pre>
+      </div>
+      <pre class="mermaid-source" id="mermaidSource"></pre>
+    </section>
+
+    <!-- Section 2: Key Request & Event Flows -->
+    <section class="card" id="flows">
+      <div class="section-head">
+        <h2>核心请求与实时刷新链路 (Startup Prewarm &amp; SSE Refresh)</h2>
+        <span>启动单次水合 + fsnotify 防抖推送</span>
+      </div>
+      <div class="diagram-wrap">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 420" width="1240" height="420">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+            </marker>
+            <marker id="arrowTeal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#0D9488"/>
+            </marker>
+            <style>
+              .seq-actor { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; font-size: 13px; font-weight: 700; fill: #0F172A; text-anchor: middle; }
+              .seq-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; font-size: 11px; fill: #64748B; text-anchor: middle; }
+              .seq-msg { font-family: "SF Mono", Menlo, Monaco, Consolas, "PingFang SC", monospace; font-size: 11.5px; fill: #1E293B; text-anchor: middle; }
+              .seq-note { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; font-size: 11.5px; fill: #92400E; text-anchor: middle; }
+              .seq-phase { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; font-size: 11px; font-weight: 700; fill: #475569; }
+            </style>
+          </defs>
+
+          <rect x="0" y="0" width="1240" height="420" rx="10" fill="#F8FAFC"/>
+
+          <!-- Phase Bands -->
+          <rect x="20" y="76" width="1200" height="148" rx="8" fill="#EFF6FF" opacity="0.6"/>
+          <text x="34" y="96" class="seq-phase">PHASE 1 · 启动预热与首屏水合</text>
+
+          <rect x="20" y="236" width="1200" height="164" rx="8" fill="#F0FDFA" opacity="0.7"/>
+          <text x="34" y="256" class="seq-phase">PHASE 2 · 文件变更监听与无锁刷新</text>
+
+          <!-- Actors -->
+          <g>
+            <rect x="44" y="18" width="152" height="44" rx="8" fill="#FFFFFF" stroke="#0EA5E9" stroke-width="1.5"/>
+            <text x="120" y="38" class="seq-actor">macOS Shell</text>
+            <text x="120" y="54" class="seq-sub">Swift MacWebShell</text>
+            <line x1="120" y1="62" x2="120" y2="394" stroke="#CBD5E1" stroke-width="1.5" stroke-dasharray="5 4"/>
+
+            <rect x="244" y="18" width="152" height="44" rx="8" fill="#FFFFFF" stroke="#0EA5E9" stroke-width="1.5"/>
+            <text x="320" y="38" class="seq-actor">Frontend UI</text>
+            <text x="320" y="54" class="seq-sub">WKWebView / underreact</text>
+            <line x1="320" y1="62" x2="320" y2="394" stroke="#CBD5E1" stroke-width="1.5" stroke-dasharray="5 4"/>
+
+            <rect x="454" y="18" width="172" height="44" rx="8" fill="#FFFFFF" stroke="#14B8A6" stroke-width="1.5"/>
+            <text x="540" y="38" class="seq-actor">HTTP / SSE Server</text>
+            <text x="540" y="54" class="seq-sub">server.go (127.0.0.1)</text>
+            <line x1="540" y1="62" x2="540" y2="394" stroke="#CBD5E1" stroke-width="1.5" stroke-dasharray="5 4"/>
+
+            <rect x="678" y="18" width="184" height="44" rx="8" fill="#FFFFFF" stroke="#6366F1" stroke-width="1.5"/>
+            <text x="770" y="38" class="seq-actor">GitService + Coord</text>
+            <text x="770" y="54" class="seq-sub">RW Lock / DiffCache</text>
+            <line x1="770" y1="62" x2="770" y2="394" stroke="#CBD5E1" stroke-width="1.5" stroke-dasharray="5 4"/>
+
+            <rect x="910" y="18" width="124" height="44" rx="8" fill="#FFFFFF" stroke="#10B981" stroke-width="1.5"/>
+            <text x="972" y="38" class="seq-actor">Watcher</text>
+            <text x="972" y="54" class="seq-sub">fsnotify</text>
+            <line x1="972" y1="62" x2="972" y2="394" stroke="#CBD5E1" stroke-width="1.5" stroke-dasharray="5 4"/>
+
+            <rect x="1068" y="18" width="144" height="44" rx="8" fill="#FFFFFF" stroke="#F97316" stroke-width="1.5"/>
+            <text x="1140" y="38" class="seq-actor">Git CLI + Rust</text>
+            <text x="1140" y="54" class="seq-sub">git / syntect CGO</text>
+            <line x1="1140" y1="62" x2="1140" y2="394" stroke="#CBD5E1" stroke-width="1.5" stroke-dasharray="5 4"/>
+          </g>
+
+          <!-- Phase 1 Messages -->
+          <line x1="120" y1="118" x2="532" y2="118" stroke="#334155" stroke-width="1.5" marker-end="url(#arrow)"/>
+          <text x="326" y="111" class="seq-msg">Spawn gitnap-core (ADDR + TOKEN) &amp; GET /healthz</text>
+
+          <rect x="556" y="128" width="380" height="24" rx="5" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1"/>
+          <text x="746" y="144" class="seq-note">并行预热 prewarmStartup()：加载默认仓库 Snapshot + 首文件 Diff</text>
+
+          <line x1="320" y1="176" x2="532" y2="176" stroke="#334155" stroke-width="1.5" marker-end="url(#arrow)"/>
+          <text x="426" y="169" class="seq-msg">POST /api/rpc/GetStartupSnapshot</text>
+
+          <line x1="540" y1="176" x2="762" y2="176" stroke="#334155" stroke-width="1.5" marker-end="url(#arrow)"/>
+          <text x="651" y="169" class="seq-msg">消费预热结果</text>
+
+          <line x1="770" y1="204" x2="328" y2="204" stroke="#334155" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#arrow)"/>
+          <text x="549" y="197" class="seq-msg">StartupSnapshot (Config + RepoInfo + Changes + FirstDiff)</text>
+
+          <!-- Phase 2 Messages -->
+          <line x1="320" y1="278" x2="532" y2="278" stroke="#0D9488" stroke-width="1.5" marker-end="url(#arrowTeal)"/>
+          <text x="426" y="271" class="seq-msg">GET /api/events?repo=&lt;path&gt; (SSE)</text>
+
+          <line x1="540" y1="278" x2="964" y2="278" stroke="#0D9488" stroke-width="1.5" marker-end="url(#arrowTeal)"/>
+          <text x="752" y="271" class="seq-msg">Subscribe(repoPath) 按需启动监听</text>
+
+          <line x1="972" y1="312" x2="328" y2="312" stroke="#0D9488" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#arrowTeal)"/>
+          <text x="650" y="305" class="seq-msg">SSE event: repo_changed (防抖合并 · worktree | git)</text>
+
+          <line x1="320" y1="348" x2="762" y2="348" stroke="#334155" stroke-width="1.5" marker-end="url(#arrow)"/>
+          <text x="541" y="341" class="seq-msg">POST /api/rpc/GetRepoSnapshot (Singleflight + RW Lock)</text>
+
+          <line x1="770" y1="348" x2="1132" y2="348" stroke="#334155" stroke-width="1.5" marker-end="url(#arrow)"/>
+          <text x="951" y="341" class="seq-msg">git CLI (GIT_OPTIONAL_LOCKS=0) + syntect</text>
+
+          <line x1="1140" y1="378" x2="328" y2="378" stroke="#334155" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#arrow)"/>
+          <text x="734" y="371" class="seq-msg">最新 Snapshot + 带语法高亮与 Word-Diff 的 DiffResult</text>
+        </svg>
+      </div>
+    </section>
+
+    <!-- Section 3: Module Index -->
+    <section class="card" id="modules">
+      <div class="section-head">
+        <h2>核心模块索引 (Module Index)</h2>
+        <span>按架构分层整理</span>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>层级</th>
+            <th>模块</th>
+            <th>关键文件</th>
+            <th>职责说明</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="badge b-blue">展现层</span></td>
+            <td>Swift / MacWebShell</td>
+            <td><code>macos/Sources/GitNap/main.swift</code></td>
+            <td>托管 <code>WKWebView</code>、窗口尺寸持久化、原生 Repository 菜单快捷键，并拉起与监控 <code>gitnap-core</code> 子进程</td>
+          </tr>
+          <tr>
+            <td><span class="badge b-blue">展现层</span></td>
+            <td>underreact Frontend</td>
+            <td><code>frontend/src/App.tsx</code>, <code>frontend/src/components/*</code></td>
+            <td>Signal 响应式状态管理、单调序号防旧请求覆盖、有界前端 LRU 缓存、虚拟滚动 Diff 渲染与页内搜索</td>
+          </tr>
+          <tr>
+            <td><span class="badge b-teal">通讯层</span></td>
+            <td>HTTP &amp; SSE Server</td>
+            <td><code>server.go</code></td>
+            <td>本地 loopback 服务（默认 <code>127.0.0.1:17920</code>），负责 CORS + <code>X-MacWebShell-Token</code> 鉴权、RPC 分发、Shell 控制与 SSE 事件流</td>
+          </tr>
+          <tr>
+            <td><span class="badge b-indigo">服务层</span></td>
+            <td>GitService</td>
+            <td><code>gitservice.go</code></td>
+            <td>启动快照预热 (<code>GetStartupSnapshot</code>)、统一耗时/慢调用日志观测、编排协调器与缓存</td>
+          </tr>
+          <tr>
+            <td><span class="badge b-indigo">服务层</span></td>
+            <td>Coordinator &amp; DiffCache</td>
+            <td><code>internal/git/coordinator.go</code>, <code>internal/git/cache.go</code></td>
+            <td>按仓库维度的读写锁与 Snapshot Singleflight 防雪崩；按字节数与 generation 控制的 Commit Diff 缓存</td>
+          </tr>
+          <tr>
+            <td><span class="badge b-indigo">服务层</span></td>
+            <td>Watcher Manager</td>
+            <td><code>internal/watcher/watcher.go</code></td>
+            <td>基于 <code>fsnotify</code> 的按需目录监听与防抖合并，区分 <code>worktree</code> / <code>git</code> 变更事件推送给前端</td>
+          </tr>
+          <tr>
+            <td><span class="badge b-indigo">服务层</span></td>
+            <td>Rust CGO Highlighter</td>
+            <td><code>internal/git/highlight.go</code>, <code>native/highlighter/src/lib.rs</code></td>
+            <td>静态链接 <code>libgitnap_hl.a</code> (<code>syntect</code>)，在后端完成语法高亮并与行内 word-diff 片段求交，带预算熔断保护</td>
+          </tr>
+          <tr>
+            <td><span class="badge b-orange">数据层</span></td>
+            <td>Runner / Store / Logger</td>
+            <td><code>internal/git/runner.go</code>, <code>internal/store/store.go</code>, <code>internal/logger/logger.go</code></td>
+            <td>无锁只读 <code>git</code> CLI 调用（<code>GIT_OPTIONAL_LOCKS=0</code>、<code>-z</code>）、原子写入 <code>config.json</code>、结构化日志与周期内存采样</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <footer>GitNap Self-Contained Architecture Document · Open directly in any browser</footer>
+  </div>
+
+  <script>
+    (function () {
+      const svgEl = document.getElementById("layeredSvg");
+
+      function serializeSvg() {
+        const clone = svgEl.cloneNode(true);
+        clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+        return new XMLSerializer().serializeToString(clone);
+      }
+
+      function triggerDownload(url, filename) {
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+
+      document.getElementById("exportSvgBtn").addEventListener("click", () => {
+        const blob = new Blob([serializeSvg()], { type: "image/svg+xml;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        triggerDownload(url, "gitnap-architecture.svg");
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      });
+
+      document.getElementById("exportPngBtn").addEventListener("click", () => {
+        const svgStr = serializeSvg();
+        const blob = new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.onload = () => {
+          const scale = 2;
+          const canvas = document.createElement("canvas");
+          canvas.width = 1280 * scale;
+          canvas.height = 880 * scale;
+          const ctx = canvas.getContext("2d");
+          ctx.scale(scale, scale);
+          ctx.drawImage(img, 0, 0, 1280, 880);
+          URL.revokeObjectURL(url);
+          canvas.toBlob((pngBlob) => {
+            if (!pngBlob) return;
+            const pngUrl = URL.createObjectURL(pngBlob);
+            triggerDownload(pngUrl, "gitnap-architecture.png");
+            setTimeout(() => URL.revokeObjectURL(pngUrl), 1000);
+          }, "image/png");
+        };
+        img.src = url;
+      });
+    })();
+  </script>
+  <script type="module">
+    const diagramEl = document.getElementById("mermaidDiagram");
+    const sourceEl = document.getElementById("mermaidSource");
+    const statusEl = document.getElementById("mermaidStatus");
+    const toggleBtn = document.getElementById("toggleMermaidSourceBtn");
+    const copyBtn = document.getElementById("copyMermaidBtn");
+
+    const rawSource = diagramEl.textContent.trim();
+    sourceEl.textContent = rawSource;
+
+    toggleBtn.addEventListener("click", () => {
+      const visible = sourceEl.classList.toggle("visible");
+      toggleBtn.textContent = visible ? "隐藏源码" : "查看源码";
+    });
+
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(rawSource);
+        copyBtn.textContent = "已复制";
+        setTimeout(() => { copyBtn.textContent = "复制源码"; }, 1500);
+      } catch {
+        sourceEl.classList.add("visible");
+        toggleBtn.textContent = "隐藏源码";
+      }
+    });
+
+    try {
+      const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: "base",
+        securityLevel: "loose",
+        themeVariables: {
+          primaryColor: "#ffffff",
+          primaryTextColor: "#0f172a",
+          primaryBorderColor: "#94a3b8",
+          lineColor: "#475569",
+          secondaryColor: "#f1f5f9",
+          tertiaryColor: "#f8fafc",
+          clusterBkg: "#f1f5f9",
+          clusterBorder: "#cbd5e1",
+          fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", sans-serif',
+          fontSize: "13px"
+        },
+        flowchart: {
+          curve: "basis",
+          padding: 16,
+          nodeSpacing: 36,
+          rankSpacing: 44
+        }
+      });
+      await mermaid.run({ nodes: [diagramEl] });
+    } catch (err) {
+      statusEl.textContent = "离线模式：未能加载 mermaid CDN，已展示源码";
+      sourceEl.classList.add("visible");
+      toggleBtn.textContent = "隐藏源码";
+    }
+  </script>
+</body>
+</html>
