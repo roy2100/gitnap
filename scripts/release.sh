@@ -117,7 +117,7 @@ require_cmd() {
   fi
 }
 
-for cmd in git go pnpm swift lipo codesign ditto hdiutil shasum /usr/libexec/PlistBuddy perl; do
+for cmd in git go cargo pnpm swift lipo codesign ditto hdiutil shasum /usr/libexec/PlistBuddy perl; do
   require_cmd "${cmd}"
 done
 if [[ "${BUILD_ONLY}" == "false" ]]; then
@@ -269,19 +269,34 @@ if [[ "${BUILD_ONLY}" == "false" ]]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${TARGET_VERSION}" "${INFO_DEV_PLIST}"
 fi
 
-# 2. Frontend typecheck/lint/tests/build and Go tests
+# 2. Build Universal Rust highlighter (arm64 + x86_64) before Go tests and builds
+echo "==> Building Universal Rust highlighter (libgitnap_hl.a)..."
+(
+  cd "${ROOT_DIR}/native/highlighter"
+  MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --release --target aarch64-apple-darwin
+  MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --release --target x86_64-apple-darwin
+  mkdir -p target/release
+  lipo -create \
+    target/aarch64-apple-darwin/release/libgitnap_hl.a \
+    target/x86_64-apple-darwin/release/libgitnap_hl.a \
+    -output target/release/libgitnap_hl.a
+)
+
+# 3. Frontend typecheck/lint/tests/build and Go tests
 echo "==> Running frontend typecheck, JSX check, tests, production build, and Go tests..."
 (cd "${ROOT_DIR}/frontend" && pnpm run typecheck && pnpm run check:jsx && pnpm test && pnpm build)
-go test -count=1 ./...
+CGO_ENABLED=1 go test -count=1 ./...
 
-# 3. Build macOS Universal Go core + Swift shell, .app, .dmg, .zip, and checksums
+# 4. Build macOS Universal Go core + Swift shell, .app, .dmg, .zip, and checksums
 echo "==> Building macOS Universal .app and .dmg..."
 mkdir -p "${BIN_DIR}"
 rm -f "${BIN_DIR}/${APP_NAME}.dmg" "${BIN_DIR}/${DMG_NAME}" "${BIN_DIR}/${ZIP_NAME}" "${BIN_DIR}/checksums.txt" \
       "${BIN_DIR}/gitnap-core-arm64" "${BIN_DIR}/gitnap-core-amd64" "${BIN_DIR}/gitnap-core"
 
-CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags="-w -s" -o "${BIN_DIR}/gitnap-core-arm64" .
-CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags="-w -s" -o "${BIN_DIR}/gitnap-core-amd64" .
+MACOSX_DEPLOYMENT_TARGET=13.0 CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 CC="clang -arch arm64" \
+  go build -trimpath -buildvcs=false -ldflags="-w -s" -o "${BIN_DIR}/gitnap-core-arm64" .
+MACOSX_DEPLOYMENT_TARGET=13.0 CGO_ENABLED=1 GOOS=darwin GOARCH=amd64 CC="clang -arch x86_64" \
+  go build -trimpath -buildvcs=false -ldflags="-w -s" -o "${BIN_DIR}/gitnap-core-amd64" .
 lipo -create -output "${BIN_DIR}/gitnap-core" "${BIN_DIR}/gitnap-core-arm64" "${BIN_DIR}/gitnap-core-amd64"
 rm -f "${BIN_DIR}/gitnap-core-arm64" "${BIN_DIR}/gitnap-core-amd64"
 
